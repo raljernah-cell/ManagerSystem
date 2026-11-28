@@ -1,0 +1,6 @@
+{
+  "name": "نظام إدارة المهام وقياس الأداء",
+  "description": "نظام متكامل لإدارة المهام السريرية والإدارية، مع لوحات قياس أداء وتقارير دورية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
