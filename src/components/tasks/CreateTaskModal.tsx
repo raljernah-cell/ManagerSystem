@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { X, Save, Loader2 } from 'lucide-react';
-import { Task, Employee, OrgEntity } from '../../types';
-import { useSettings } from '../../context/SettingsContext';
-import { useFirestoreCollection } from '../../hooks/useFirestoreCollection';
+import { Task } from '../../types';
+import { useTaskLookups } from '../../api/taskLookups';
+import { useEmployees, useOrgEntities } from '../../api/reference';
 import { useAuth } from '../../context/AuthContext';
 
 interface CreateTaskModalProps {
@@ -12,10 +12,10 @@ interface CreateTaskModalProps {
 }
 
 export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ onClose, onSave, initialTask }) => {
-  const { taskTypes, taskPriorities } = useSettings();
+  const { taskTypes, taskPriorities } = useTaskLookups();
   const { getFieldPermission } = useAuth();
-  const { data: departments } = useFirestoreCollection<OrgEntity>('departments');
-  const { data: employees } = useFirestoreCollection<Employee>('employees');
+  const { departments } = useOrgEntities();
+  const { employees } = useEmployees();
 
   const todayStr = new Date().toISOString().split('T')[0];
   const nextWeekStr = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];

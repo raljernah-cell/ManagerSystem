@@ -1,52 +1,79 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, BarChart, Bar } from 'recharts';
-import { KPI, Employee, Risk, Correspondence, Meeting, OrgEntity } from '../types';
-import { AlertTriangle, CheckCircle2, Clock, Users, FileText, Calendar, ShieldAlert } from 'lucide-react';
+import { KPI } from '../types';
+import { CheckCircle2 } from 'lucide-react';
 import { useTasks } from '../context/TaskContext';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import { api } from '../api/client';
+
+/** `GET /dashboard/summary` — already narrowed to the caller's data scope. */
+interface DashboardSummary {
+  tasks: {
+    total: number;
+    completed: number;
+    byStatus: { label: string; count: number }[];
+  };
+  risks: { total: number };
+  correspondence: { total: number };
+  meetings: { upcomingNext7Days: number };
+  employees: { active: number };
+  quality: { recordsThisMonth: number };
+  archive: { items: number };
+}
 
 export const CommandCenter: React.FC = () => {
   const { tasks } = useTasks();
-  const { data: employees } = useFirestoreCollection<Employee>('employees');
-  const { data: risks } = useFirestoreCollection<Risk>('risks');
-  const { data: correspondence } = useFirestoreCollection<Correspondence>('correspondence');
-  const { data: meetings } = useFirestoreCollection<Meeting>('meetings');
-  const { data: departments } = useFirestoreCollection<OrgEntity>('departments');
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
-  const totalTasks = tasks.length;
-  const completedTasks = tasks.filter(t => t.status === 'completed').length;
+  useEffect(() => {
+    let active = true;
+    api
+      .get<DashboardSummary>('/dashboard/summary')
+      .then((data) => {
+        if (!active) return;
+        setSummary(data);
+        setFailed(false);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const totalTasks = summary?.tasks.total ?? 0;
+  const completedTasks = summary?.tasks.completed ?? 0;
   const taskCompletionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-  const activeRisks = risks.filter(r => r.status !== 'closed').length;
-  const pendingCorrespondence = correspondence.filter(c => c.status !== 'archived').length;
+  const activeRisks = summary?.risks.total ?? 0;
+  const pendingCorrespondence = summary?.correspondence.total ?? 0;
+  const activeEmployees = summary?.employees.active ?? 0;
 
   const liveKPIs: KPI[] = [
-    { id: '1', label: 'إجمالي الموظفين', value: employees.length, trend: 'neutral', trendValue: 'نشط', status: 'good' },
+    { id: '1', label: 'الموظفون النشطون', value: activeEmployees, trend: 'neutral', trendValue: 'نشط', status: 'good' },
     { id: '2', label: 'إنجاز المهام', value: `${taskCompletionRate}%`, trend: 'up', trendValue: `${completedTasks}/${totalTasks}`, status: taskCompletionRate >= 75 ? 'good' : 'warning' },
-    { id: '3', label: 'المخاطر النشطة', value: activeRisks, trend: activeRisks > 0 ? 'down' : 'up', trendValue: `${activeRisks} خطر`, status: activeRisks > 0 ? 'warning' : 'good' },
+    { id: '3', label: 'المخاطر المسجلة', value: activeRisks, trend: activeRisks > 0 ? 'down' : 'up', trendValue: `${activeRisks} خطر`, status: activeRisks > 0 ? 'warning' : 'good' },
     { id: '4', label: 'المعاملات الجارية', value: pendingCorrespondence, trend: 'neutral', trendValue: `${pendingCorrespondence} معاملة`, status: 'good' },
-    { id: '5', label: 'الاجتماعات المسجلة', value: meetings.length, trend: 'up', trendValue: `${meetings.length}`, status: 'good' },
-    { id: '6', label: 'الأقسام المعتمدة', value: departments.length, trend: 'neutral', trendValue: `${departments.length} قسم`, status: 'good' },
+    { id: '5', label: 'اجتماعات الأسبوع', value: summary?.meetings.upcomingNext7Days ?? 0, trend: 'up', trendValue: '7 أيام', status: 'good' },
+    { id: '6', label: 'سجلات الجودة (هذا الشهر)', value: summary?.quality.recordsThisMonth ?? 0, trend: 'neutral', trendValue: `${summary?.archive.items ?? 0} مؤرشف`, status: 'good' },
   ];
 
-  // Calculate per-department performance from tasks
-  const departmentPerformance = departments.map(dept => {
-    const deptTasks = tasks.filter(t => t.department === dept.name);
-    const completed = deptTasks.filter(t => t.status === 'completed').length;
-    const pending = deptTasks.length - completed;
-    return {
-      name: dept.name,
-      completed: completed,
-      pending: pending
-    };
-  });
+  // Per-department performance from the task rows already loaded by TaskContext.
+  const departmentPerformance = Object.values(
+    tasks.reduce<Record<string, { name: string; completed: number; pending: number }>>((rows, task) => {
+      const name = task.department || 'غير محدد';
+      rows[name] = rows[name] ?? { name, completed: 0, pending: 0 };
+      if (task.progress >= 100) rows[name].completed += 1;
+      else rows[name].pending += 1;
+      return rows;
+    }, {}),
+  ).slice(0, 6);
 
-  const activityData = [
-    { time: '08:00', value: tasks.filter(t => t.status === 'completed').length },
-    { time: '10:00', value: tasks.filter(t => t.status === 'in-progress').length },
-    { time: '12:00', value: tasks.filter(t => t.status === 'under-review').length },
-    { time: '14:00', value: tasks.filter(t => t.status === 'pending').length },
-    { time: '16:00', value: tasks.length },
-  ];
+  const activityData = (summary?.tasks.byStatus ?? []).map((row) => ({ time: row.label, value: row.count }));
 
   return (
     <div className="p-6 space-y-6">
@@ -81,7 +108,7 @@ export const CommandCenter: React.FC = () => {
             <h3 className="font-bold text-slate-800 flex items-center gap-2">📊 توزيع وحالة المهام التشغيلية</h3>
             <span className="px-2 py-1 bg-emerald-50 text-emerald-700 text-[11px] font-bold rounded flex items-center">
               <CheckCircle2 className="w-3 h-3 ml-1" />
-              مزامنة سحابية حية
+              بيانات PostgreSQL حية
             </span>
           </div>
           <div className="h-72 w-full flex-1" dir="ltr">
@@ -115,9 +142,13 @@ export const CommandCenter: React.FC = () => {
               <h3 className="font-bold">حالة النظام الفعلي</h3>
             </div>
             <p className="text-[11px] text-indigo-100 leading-relaxed">
-              {totalTasks === 0 && employees.length === 0 
-                ? 'النظام جاهز لاستقبال بياناتك. يمكنك البدء بإضافة الموظفين والمهام والأقسام عبر القوائم.'
-                : `تم تسجيل ${employees.length} موظف و ${totalTasks} مهمة في قاعدة البيانات السحابية.`}
+              {failed
+                ? 'تعذر تحميل ملخص لوحة القيادة من الخادم.'
+                : loading
+                  ? 'جارٍ تحميل ملخص لوحة القيادة…'
+                  : totalTasks === 0 && activeEmployees === 0
+                    ? 'النظام جاهز لاستقبال بياناتك. يمكنك البدء بإضافة الموظفين والمهام والأقسام عبر القوائم.'
+                    : `تم تسجيل ${activeEmployees} موظف و ${totalTasks} مهمة في قاعدة بيانات PostgreSQL.`}
             </p>
           </div>
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Task } from '../../types';
 import { priorityColors, priorityLabels } from '../../utils/taskUtils';
 import { Calendar, User, MessageSquare, Paperclip, ListChecks } from 'lucide-react';
-import { useSettings } from '../../context/SettingsContext';
+import { useTaskLookups } from '../../api/taskLookups';
 
 interface TaskBoardProps {
   tasks: Task[];
@@ -10,7 +10,7 @@ interface TaskBoardProps {
 }
 
 export const TaskBoard: React.FC<TaskBoardProps> = ({ tasks, onTaskClick }) => {
-  const { taskStatuses, taskPriorities } = useSettings();
+  const { taskStatuses, taskPriorities } = useTaskLookups();
   
   // Use defined statuses as columns
   const columns = taskStatuses.length > 0 
@@ -46,7 +46,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({ tasks, onTaskClick }) => {
                   className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-all cursor-pointer group"
                 >
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-[10px] font-mono font-bold text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{task.id}</span>
+                    <span className="text-[10px] font-mono font-bold text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">{task.reference ?? task.id}</span>
                     <span 
                       className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border`}
                       style={{ 

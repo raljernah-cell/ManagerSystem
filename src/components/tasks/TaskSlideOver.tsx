@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Task, Attachment } from '../../types';
-import { initialOrgChart } from '../../data';
+import { useEmployees, useOrgEntities } from '../../api/reference';
+import { downloadFile, formatBytes, linkFile, listAttachments, uploadFile, type ApiAttachment } from '../../api/storage';
 import { useAuth } from '../../context/AuthContext';
 import { Calendar, User, Clock, CheckCircle2, MessageSquare, History, Paperclip, X, AlertTriangle, ListChecks, FileText, Download, Lock } from 'lucide-react';
 import { Trash2, Plus } from 'lucide-react';
 import { priorityColors, priorityLabels, statusColors, statusLabels, statusColorsHex } from '../../utils/taskUtils';
-import { useSettings } from '../../context/SettingsContext';
+import { useTaskLookups } from '../../api/taskLookups';
 
 interface TaskSlideOverProps {
   task: Task;
@@ -16,8 +17,10 @@ interface TaskSlideOverProps {
 }
 
 export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onUpdate, onEdit, onDelete }) => {
-  const { taskStatuses, taskPriorities } = useSettings();
+  const { taskStatuses, taskPriorities } = useTaskLookups();
   const { currentUser, currentRole, hasPermission } = useAuth();
+  const { departments } = useOrgEntities();
+  const { employees } = useEmployees();
   const [activeTab, setActiveTab] = useState<'details' | 'comments' | 'history'>('details');
 
   // Find dynamic status info
@@ -29,20 +32,56 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
   const currentPriorityInfo = taskPriorities.find(p => p.id === task.priority);
   const priorityLabel = currentPriorityInfo?.label || priorityLabels[task.priority as keyof typeof priorityLabels] || task.priority;
   const priorityColor = currentPriorityInfo?.color || '#64748b';
-  const [localSubTasks, setLocalSubTasks] = useState(task.subTasks || []);
+  // Sub-tasks are read straight from the task prop: the provider reloads the
+  // server truth after each save, so this list always holds real server ids.
+  const subTasks = task.subTasks ?? [];
   const [newComment, setNewComment] = useState('');
   const [newCommentAttachments, setNewCommentAttachments] = useState<Attachment[]>([]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [newSubTaskTitle, setNewSubTaskTitle] = useState('');
   const [newSubTaskAssignee, setNewSubTaskAssignee] = useState('');
   const [newSubTaskDepartment, setNewSubTaskDepartment] = useState('');
-  const [viewingFile, setViewingFile] = useState<{name: string, type?: string} | null>(null);
+  // Attachments are rows of `EntityAttachment` linked to this task's server id;
+  // the bytes stay in the file store, never in the task payload.
+  const [attachments, setAttachments] = useState<ApiAttachment[]>([]);
+  const [attachBusy, setAttachBusy] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  // Comment attachments are still session-only, so they keep the legacy preview.
+  const [viewingFile, setViewingFile] = useState<{ name: string; type?: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    listAttachments('task', task.id)
+      .then((items) => {
+        if (active) setAttachments(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [task.id]);
+
+  const handleUploadAttachments = async (files: FileList) => {
+    setAttachBusy(true);
+    setAttachError(null);
+    try {
+      for (const file of Array.from(files)) {
+        const uploaded = await uploadFile(file);
+        await linkFile(uploaded.id, 'task', task.id);
+      }
+      setAttachments(await listAttachments('task', task.id));
+    } catch (error) {
+      setAttachError(error instanceof Error ? error.message : 'تعذر رفع المرفق');
+    } finally {
+      setAttachBusy(false);
+    }
+  };
 
   // Permission Logic
-  const departmentInfo = initialOrgChart.find(d => d.name === task.department);
+  const departmentInfo = departments.find(d => d.name === task.department);
   const isAdmin = currentRole?.isSystemAdmin;
   const isAssignee = task.assignee === currentUser?.name;
-  const isManager = departmentInfo?.manager === currentUser?.name;
+  const isManager = Boolean(departmentInfo?.managerName) && departmentInfo?.managerName === currentUser?.name;
   
   // Apply Matrix permissions and Data Scope
   const hasEditPerm = hasPermission('tasks', 'edit');
@@ -58,21 +97,16 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
   // User said "تحرير المهمة" (edit task). I'll restrict Edit and Delete and Status change to authorized users.
 
   const toggleSubTask = (id: string) => {
-    if (!canEdit) return; // Prevent unauthorized subtask toggling
-    setLocalSubTasks(prev => prev.map(st => st.id === id ? { ...st, completed: !st.completed } : st));
-    
-    // Auto update task progress based on subtasks if onUpdate is provided
-    if (onUpdate) {
-      const updatedSubTasks = localSubTasks.map(st => st.id === id ? { ...st, completed: !st.completed } : st);
-      const completedCount = updatedSubTasks.filter(st => st.completed).length;
-      const progress = Math.round((completedCount / updatedSubTasks.length) * 100);
-      
-      onUpdate({
-        ...task,
-        subTasks: updatedSubTasks,
-        progress: progress > 0 ? progress : task.progress
-      });
-    }
+    if (!canEdit || !onUpdate) return; // Prevent unauthorized subtask toggling
+    const updatedSubTasks = subTasks.map(st => st.id === id ? { ...st, completed: !st.completed } : st);
+    const completedCount = updatedSubTasks.filter(st => st.completed).length;
+    const progress = Math.round((completedCount / updatedSubTasks.length) * 100);
+
+    onUpdate({
+      ...task,
+      subTasks: updatedSubTasks,
+      progress: progress > 0 ? progress : task.progress
+    });
   };
 
   
@@ -85,8 +119,7 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
       assignee: newSubTaskAssignee.trim(),
       department: newSubTaskDepartment
     };
-    const updatedSubTasks = [...localSubTasks, newSubTask];
-    setLocalSubTasks(updatedSubTasks);
+    const updatedSubTasks = [...subTasks, newSubTask];
     setNewSubTaskTitle('');
     setNewSubTaskAssignee('');
     setNewSubTaskDepartment('');
@@ -111,8 +144,10 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
     }
   };
 
-    const handleAddComment = () => {
-    if ((!newComment.trim() && newCommentAttachments.length === 0) || !onUpdate) return;
+  const handleAddComment = () => {
+    // Attachments are not uploaded yet, so a comment without text has nothing
+    // that could be saved on the server.
+    if (!newComment.trim() || !onUpdate) return;
     
     const updatedTask = {
       ...task,
@@ -177,7 +212,7 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/50">
           <div>
-            <div className="text-[10px] font-bold text-slate-400 font-mono mb-1">{task.id}</div>
+            <div className="text-[10px] font-bold text-slate-400 font-mono mb-1">{task.reference ?? task.id}</div>
             <h2 className="text-lg font-bold text-slate-800 leading-tight">{task.title}</h2>
           </div>
           <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-md transition-colors">
@@ -345,11 +380,11 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                       المهام الفرعية
                     </div>
                     <span className="text-[10px] font-bold text-slate-500">
-                      {localSubTasks.filter(st => st.completed).length} من {localSubTasks.length}
+                      {subTasks.filter(st => st.completed).length} من {subTasks.length}
                     </span>
                   </h3>
                   <div className="space-y-2">
-                    {localSubTasks.map(subTask => (
+                    {subTasks.map(subTask => (
                       <label key={subTask.id} className="flex items-start gap-3 p-3 bg-white border border-slate-100 rounded-lg cursor-pointer hover:bg-slate-50 transition-colors">
                         <input 
                           type="checkbox" 
@@ -404,7 +439,7 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                           className="flex-1 text-xs border border-slate-200 rounded-md px-2 py-2 outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 bg-white"
                         >
                           <option value="">تحديد الإدارة (اختياري)</option>
-                          {initialOrgChart.map(dept => (
+                          {departments.map(dept => (
                             <option key={dept.id} value={dept.name}>{dept.name}</option>
                           ))}
                         </select>
@@ -414,9 +449,11 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                           className="flex-1 text-xs border border-slate-200 rounded-md px-2 py-2 outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 bg-white"
                         >
                           <option value="">المسؤول (اختياري)</option>
-                          {initialOrgChart.find(d => d.name === newSubTaskDepartment)?.members?.map(member => (
-                            <option key={member} value={member}>{member}</option>
-                          ))}
+                          {employees
+                            .filter(employee => !newSubTaskDepartment || employee.department === newSubTaskDepartment)
+                            .map(employee => (
+                              <option key={employee.id} value={employee.name}>{employee.name}</option>
+                            ))}
                         </select>
                       </div>
                       <button
@@ -433,32 +470,55 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                 </div>
               )}
 
-              {task.attachments && task.attachments.length > 0 && (
-                <div>
-                  <h3 className="text-xs font-bold text-slate-800 mb-3 flex items-center">
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-xs font-bold text-slate-800 flex items-center">
                     <Paperclip className="w-4 h-4 ml-1.5 text-primary-600" />
                     المرفقات والوثائق
                   </h3>
+                  <div className="relative overflow-hidden inline-block">
+                    <button
+                      disabled={attachBusy}
+                      className="text-slate-500 hover:text-primary-600 transition-colors px-2.5 py-1.5 rounded-md hover:bg-primary-50 flex items-center gap-1.5 text-xs font-medium border border-transparent hover:border-primary-100 disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{attachBusy ? 'جارٍ الرفع…' : 'إرفاق ملف'}</span>
+                    </button>
+                    <input
+                      type="file"
+                      multiple
+                      className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
+                      onChange={(e) => {
+                        if (e.target.files?.length) void handleUploadAttachments(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </div>
+                </div>
+                {attachError && <p className="text-[10px] font-bold text-red-600 mb-2">{attachError}</p>}
+                {attachments.length === 0 ? (
+                  <p className="text-[10px] text-slate-400">لا توجد مرفقات بعد.</p>
+                ) : (
                   <div className="grid grid-cols-1 gap-2">
-                    {task.attachments.map(doc => (
-                      <div key={doc.id} onClick={() => setViewingFile({name: doc.name, type: doc.type})} className="flex items-center justify-between p-3 bg-white border border-slate-100 rounded-lg group hover:border-slate-300 transition-colors cursor-pointer">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded bg-primary-50 flex items-center justify-center text-primary-600">
+                    {attachments.map((doc) => (
+                      <div key={doc.id} className="flex items-center justify-between p-3 bg-white border border-slate-100 rounded-lg group hover:border-slate-300 transition-colors">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded bg-primary-50 flex items-center justify-center text-primary-600 shrink-0">
                             <FileText className="w-4 h-4" />
                           </div>
-                          <div>
-                            <div className="text-xs font-bold text-slate-700 group-hover:text-primary-600 transition-colors line-clamp-1">{doc.name}</div>
-                            <div className="text-[10px] text-slate-400">{doc.size} • {doc.type?.toUpperCase()}</div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-700 group-hover:text-primary-600 transition-colors truncate">{doc.originalName}</div>
+                            <div className="text-[10px] text-slate-400">{formatBytes(doc.sizeBytes)} • {doc.mimeType}</div>
                           </div>
                         </div>
-                        <button onClick={() => setViewingFile({name: doc.name, type: doc.type})} className="text-slate-400 hover:text-primary-600 p-1.5 rounded-md hover:bg-primary-50 transition-colors" title="فتح الملف">
+                        <button onClick={() => void downloadFile(doc)} className="text-slate-400 hover:text-primary-600 p-1.5 rounded-md hover:bg-primary-50 transition-colors shrink-0" title="تنزيل الملف">
                           <Download className="w-4 h-4" />
                         </button>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
 
@@ -486,6 +546,9 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                         </button>
                       </div>
                     ))}
+                    <p className="text-[10px] font-bold text-amber-600">
+                      رفع المرفقات غير مدعوم بعد: لن يُحفظ إلا نص التعليق.
+                    </p>
                   </div>
                 )}
                 
@@ -516,7 +579,7 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                   </div>
                   <button 
                     onClick={handleAddComment}
-                    disabled={!newComment.trim() && newCommentAttachments.length === 0}
+                    disabled={!newComment.trim()}
                     className="bg-primary-600 text-white text-xs font-bold px-4 py-2 rounded hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     إرسال التعليق

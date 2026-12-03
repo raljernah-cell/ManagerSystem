@@ -2,20 +2,19 @@ import React from 'react';
 import { 
   Paperclip, 
   Clock, 
-  User, 
   MoreVertical, 
   Star,
   Search,
   Filter,
   ShieldCheck,
   Calendar,
-  RotateCcw,
-  X
+  RotateCcw
 } from 'lucide-react';
 import { Correspondence, CorrespondenceType, CorrespondencePriority, CorrespondenceStatus } from '../../types';
 
 interface CorrespondenceListProps {
   correspondence: Correspondence[];
+  isLoading?: boolean;
   onSelect: (item: Correspondence) => void;
   selectedId?: string;
   types: CorrespondenceType[];
@@ -36,6 +35,7 @@ interface CorrespondenceListProps {
 
 export const CorrespondenceList: React.FC<CorrespondenceListProps> = ({ 
   correspondence, 
+  isLoading = false,
   onSelect, 
   selectedId,
   types,
@@ -143,7 +143,7 @@ export const CorrespondenceList: React.FC<CorrespondenceListProps> = ({
             <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-4">
               <Search className="w-8 h-8 text-slate-200" />
             </div>
-            <p>لا توجد مراسلات في هذا المجلد</p>
+            <p>{isLoading ? 'جارٍ تحميل المراسلات من الخادم…' : 'لا توجد مراسلات في هذا المجلد'}</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-50">
@@ -151,7 +151,7 @@ export const CorrespondenceList: React.FC<CorrespondenceListProps> = ({
               const type = types.find(t => t.id === item.typeId);
               const priority = priorities.find(p => p.id === item.priorityId);
               const isSelected = selectedId === item.id;
-              const isUnread = item.statusId === 'new';
+              const isUnread = item.statusCode === 'registered';
 
               return (
                 <div 
@@ -198,7 +198,7 @@ export const CorrespondenceList: React.FC<CorrespondenceListProps> = ({
                       >
                         {type?.label}
                       </span>
-                      {priority && priority.id !== 'normal' && (
+                      {priority && priority.code !== 'normal' && (
                         <span 
                           className="text-[9px] px-1.5 py-0.5 rounded font-bold"
                           style={{ backgroundColor: `${priority?.color}15`, color: priority?.color }}

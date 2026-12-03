@@ -1,13 +1,5 @@
 import React from 'react';
-import { 
-  Inbox, 
-  Send, 
-  Archive, 
-  FileText, 
-  Trash2, 
-  Star,
-  Plus
-} from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 interface CorrespondenceSidebarProps {
   canCreate?: boolean;

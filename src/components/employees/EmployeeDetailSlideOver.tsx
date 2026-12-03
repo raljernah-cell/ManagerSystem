@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { X, Mail, Phone, MapPin, Calendar, Briefcase, Network, ShieldCheck, FileText, History, Pencil, Award, CheckCircle2, Clock, AlertCircle, Download, Trash2, Plus, Star, Image as ImageIcon, Printer, ChevronDown, ChevronUp, Eye } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Mail, Phone, MapPin, Briefcase, Network, FileText, History, Pencil, Award, CheckCircle2, Clock, AlertCircle, Download, Trash2, Plus, Star, Image as ImageIcon, Printer, ChevronDown, ChevronUp, Eye } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useSettings } from '../../context/SettingsContext';
 import { useTasks } from '../../context/TaskContext';
@@ -233,11 +233,7 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
           <div className="bg-white border-b border-slate-200 px-6 py-6 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-2xl bg-primary-600 flex items-center justify-center text-white text-2xl font-bold shadow-lg shadow-primary-200 overflow-hidden">
-                {employee.photo ? (
-                  <img src={employee.photo} alt={employee.name} className="w-full h-full object-cover" />
-                ) : (
-                  employee.name.charAt(0)
-                )}
+                {employee.name.charAt(0)}
               </div>
               <div>
                 <h2 className="text-2xl font-black text-slate-800">{employee.name}</h2>

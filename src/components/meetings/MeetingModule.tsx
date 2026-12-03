@@ -1,7 +1,22 @@
-import React, { useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import { useAuth } from '../../context/AuthContext';
-import { useFirestoreCollection } from '../../hooks/useFirestoreCollection';
+import { ApiError } from '../../api/client';
+import {
+  addMeetingActionItem,
+  addMeetingAgendaItem,
+  addMeetingAttendee,
+  createMeeting,
+  deleteMeeting,
+  loadMeetings,
+  removeMeetingActionItem,
+  removeMeetingAgendaItem,
+  removeMeetingAttendee,
+  setMeetingAttendeePresence,
+  updateMeeting,
+  updateMeetingActionItem,
+  useMeetingLookups,
+} from '../../api/meetings';
 import { 
   Calendar as CalendarIcon, 
   Users, 
@@ -12,7 +27,6 @@ import {
   Filter, 
   ChevronRight, 
   ChevronLeft,
-  MoreVertical,
   CheckCircle2,
   AlertCircle,
   FileText,
@@ -20,7 +34,6 @@ import {
   Trash2,
   X,
   Save,
-  ChevronDown,
   Table as TableIcon,
   ArrowUpDown,
   Eye,
@@ -30,7 +43,10 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Meeting, MeetingStatus, MeetingType } from '../../types';
+import { Meeting, MeetingActionItem, MeetingAttendee } from '../../types';
+
+/** Local calendar day (not the UTC one) as YYYY-MM-DD. */
+const todayISO = () => new Date().toLocaleDateString('en-CA');
 import { useSettings } from '../../context/SettingsContext';
 import { exportMeetingToPDF } from '../../utils/meetingExport';
 import { MeetingDetail } from './MeetingDetail';
@@ -49,67 +65,8 @@ import {
   Line
 } from 'recharts';
 
-// Mock Data
-const MOCK_MEETINGS: Meeting[] = [
-  {
-    id: '1',
-    title: 'اجتماع مجلس الإدارة الدوري - الربع الثالث',
-    typeId: 'periodic',
-    statusId: 'scheduled',
-    roomId: '1',
-    date: '2024-05-20',
-    startTime: '10:00',
-    endTime: '12:00',
-    organizer: 'د. خالد العمري',
-    attendees: [
-      { id: '1', name: 'د. خالد العمري', role: 'مدير الإدارة', department: 'الإدارة العليا', isPresent: false, isRequired: true },
-      { id: '2', name: 'أ. سارة أحمد', role: 'رئيس قسم HR', department: 'الموارد البشرية', isPresent: false, isRequired: true }
-    ],
-    agenda: [
-      { id: '1', title: 'مراجعة أداء الربع الثاني', duration: 30, presenter: 'د. خالد العمري' },
-      { id: '2', title: 'مناقشة الميزانية الجديدة', duration: 45, presenter: 'أ. سارة أحمد' }
-    ],
-    actionItems: [
-      { id: '1', task: 'إعداد تقرير الميزانية النهائي', assignee: 'أ. سارة أحمد', dueDate: '2024-05-25', status: 'pending' }
-    ]
-  },
-  {
-    id: '2',
-    title: 'ورشة عمل: تطبيق معايير الجودة الجديدة',
-    typeId: 'workshop',
-    statusId: 'ongoing',
-    roomId: '3',
-    date: '2024-05-15',
-    startTime: '09:00',
-    endTime: '13:00',
-    organizer: 'م. أحمد سالم',
-    attendees: [],
-    agenda: [],
-    actionItems: []
-  },
-  {
-    id: '3',
-    title: 'اجتماع لجنة المشتريات الاستثنائي',
-    typeId: 'emergency',
-    statusId: 'completed',
-    roomId: '2',
-    date: '2024-05-10',
-    startTime: '14:00',
-    endTime: '15:30',
-    organizer: 'أ. محمد العتيبي',
-    attendees: [],
-    agenda: [],
-    actionItems: [
-      { id: '2', task: 'اعتماد المورد الجديد', assignee: 'أ. محمد العتيبي', dueDate: '2024-05-12', status: 'completed' }
-    ]
-  }
-];
-
 export const MeetingModule: React.FC = () => {
-  const { 
-    meetingStatuses, 
-    meetingTypes, 
-    meetingRooms,
+  const {
     facilityName,
     affiliatedEntity,
     departmentName,
@@ -118,8 +75,11 @@ export const MeetingModule: React.FC = () => {
     meetingPriorityStatuses,
     meetingSignatures
   } = useSettings();
-  const { hasPermission, getDataScope, currentUser } = useAuth();
-  const { data: meetings, updateData: setMeetings, isLoading } = useFirestoreCollection<Meeting>('meetings', MOCK_MEETINGS);
+  const { hasPermission, currentUser } = useAuth();
+  const { types: meetingTypes, statuses: meetingStatuses, rooms: meetingRooms } = useMeetingLookups();
+  const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'table' | 'calendar' | 'dashboard'>('list');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
@@ -128,6 +88,22 @@ export const MeetingModule: React.FC = () => {
   const [sortAsc, setSortAsc] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [downloadingMeetingId, setDownloadingMeetingId] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      setMeetings(await loadMeetings());
+      setError(null);
+    } catch (loadError) {
+      setError(loadError instanceof ApiError ? loadError.message : 'تعذر تحميل الاجتماعات.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -235,22 +211,28 @@ export const MeetingModule: React.FC = () => {
   };
   
   // Calendar State
-  const [currentMonth, setCurrentMonth] = useState(new Date(2024, 4)); // May 2024 for demo
+  const [currentMonth, setCurrentMonth] = useState(new Date());
 
   // New Meeting Form State
-  const [newMeeting, setNewMeeting] = useState<Partial<Meeting>>({
+  const emptyDraft = (): Partial<Meeting> => ({
     title: '',
     typeId: meetingTypes[0]?.id || '',
     statusId: 'scheduled',
     roomId: meetingRooms[0]?.id || '',
-    date: new Date().toISOString().split('T')[0],
+    date: todayISO(),
     startTime: '09:00',
     endTime: '10:00',
-    organizer: 'المسؤول الحالي',
-    attendees: [],
-    agenda: [],
-    actionItems: []
   });
+  const [newMeeting, setNewMeeting] = useState<Partial<Meeting>>(emptyDraft);
+
+  // The lookup lists arrive asynchronously; fill the empty selects once they do.
+  useEffect(() => {
+    setNewMeeting(prev => ({
+      ...prev,
+      typeId: prev.typeId || meetingTypes[0]?.id || '',
+      roomId: prev.roomId || meetingRooms[0]?.id || '',
+    }));
+  }, [meetingTypes, meetingRooms]);
 
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -259,34 +241,43 @@ export const MeetingModule: React.FC = () => {
   const getType = (id: string) => meetingTypes.find(t => t.id === id);
   const getRoom = (id: string) => meetingRooms.find(r => r.id === id);
 
-  const handleAddMeeting = () => {
-    if (!newMeeting.title) return;
-    const meetingToAdd = {
-      ...newMeeting,
-      id: Date.now().toString(),
-    } as Meeting;
-    
-    setMeetings([meetingToAdd, ...meetings]);
-    setIsAddModalOpen(false);
-    setNewMeeting({
-      title: '',
-      typeId: meetingTypes[0]?.id || '',
-      statusId: 'scheduled',
-      roomId: meetingRooms[0]?.id || '',
-      date: new Date().toISOString().split('T')[0],
-      startTime: '09:00',
-      endTime: '10:00',
-      organizer: 'المسؤول الحالي',
-      attendees: [],
-      agenda: [],
-      actionItems: []
-    });
+  const handleAddMeeting = async () => {
+    if (!newMeeting.title?.trim()) return;
+    if (!newMeeting.typeId || !newMeeting.roomId) {
+      showToast('قوائم الأنواع والقاعات لم تُحمّل من الخادم بعد؛ أعد المحاولة.');
+      return;
+    }
+    try {
+      await createMeeting({
+        title: newMeeting.title.trim(),
+        typeId: newMeeting.typeId,
+        status: newMeeting.statusId ?? 'scheduled',
+        roomId: newMeeting.roomId,
+        meetingDate: newMeeting.date ?? todayISO(),
+        startTime: newMeeting.startTime ?? '09:00',
+        endTime: newMeeting.endTime ?? '10:00',
+        organizerEmployeeId: currentUser?.employeeId ?? null,
+        orgEntityId: currentUser?.orgId ?? null,
+      });
+      setIsAddModalOpen(false);
+      await reload();
+      showToast('تمت جدولة الاجتماع وحفظه في قاعدة البيانات.');
+    } catch (addError) {
+      showToast(addError instanceof ApiError ? addError.message : 'تعذر حفظ الاجتماع.');
+      return;
+    }
+    setNewMeeting(emptyDraft());
   };
 
-  const handleDeleteMeeting = (id: string, e: React.MouseEvent) => {
+  const handleDeleteMeeting = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm('هل أنت متأكد من حذف هذا الاجتماع؟')) {
-      setMeetings(meetings.filter(m => m.id !== id));
+    if (!window.confirm('هل أنت متأكد من حذف هذا الاجتماع؟')) return;
+    try {
+      await deleteMeeting(id);
+      await reload();
+      showToast('تم حذف الاجتماع.');
+    } catch (deleteError) {
+      showToast(deleteError instanceof ApiError ? deleteError.message : 'تعذر حذف الاجتماع.');
     }
   };
 
@@ -333,17 +324,9 @@ export const MeetingModule: React.FC = () => {
     color: s.color
   })).filter(d => d.value > 0);
 
+  // The server already limits rows to the caller's data scope.
   const filteredMeetings = useMemo(() => {
     return meetings.filter(m => {
-      const scope = getDataScope('meetings');
-      if (scope === 'own' && m.organizer !== currentUser?.name && !m.attendees?.some(a => a.name === currentUser?.name)) {
-        return false;
-      }
-      if (scope === 'department' && m.organizer !== currentUser?.name && !m.attendees?.some(a => a.department === currentUser?.department || a.name === currentUser?.name)) {
-        const isFromDept = m.attendees?.some(a => a.department === currentUser?.department);
-        if (!isFromDept && m.organizer !== currentUser?.name) return false;
-      }
-
       const matchesSearch = m.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                            m.organizer.toLowerCase().includes(searchTerm.toLowerCase()) ||
                            (m.location && m.location.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -369,20 +352,147 @@ export const MeetingModule: React.FC = () => {
 
   if (selectedMeeting) {
     return (
-      <MeetingDetail 
-        meeting={selectedMeeting} 
-        onBack={() => setSelectedMeeting(null)} 
-        onUpdate={(updated) => {
-          setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
-          setSelectedMeeting(null);
+      <MeetingDetail
+        meeting={selectedMeeting}
+        statuses={meetingStatuses}
+        rooms={meetingRooms}
+        onBack={() => setSelectedMeeting(null)}
+        onUpdate={async (minutes) => {
+          if (!selectedMeeting) return;
+          // Minutes live on the meeting row; child rows have their own routes.
+          await updateMeeting(selectedMeeting.id, { minutes });
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, minutes } : m));
+          setSelectedMeeting({ ...selectedMeeting, minutes });
         }}
-        onCreateFollowUp={(followUp) => {
-          const newMeetingData: Meeting = {
-            id: `MTG-${Math.floor(Math.random() * 10000)}`,
-            ...followUp as Meeting,
-          };
-          setMeetings(prev => [newMeetingData, ...prev]);
-          setSelectedMeeting(newMeetingData);
+        onAddAgendaItem={async (item) => {
+          const created = await addMeetingAgendaItem(selectedMeeting.id, item);
+          setSelectedMeeting(prev => prev ? { ...prev, agenda: [...prev.agenda, created] } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, agenda: [...m.agenda, created] } : m));
+          return created;
+        }}
+        onRemoveAgendaItem={async (id) => {
+          await removeMeetingAgendaItem(selectedMeeting.id, id);
+          setSelectedMeeting(prev => prev ? { ...prev, agenda: prev.agenda.filter(a => a.id !== id) } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, agenda: m.agenda.filter(a => a.id !== id) } : m));
+        }}
+        onAddAttendee={async (attendee) => {
+          const created = await addMeetingAttendee(selectedMeeting.id, attendee);
+          setSelectedMeeting(prev => prev ? { ...prev, attendees: [...prev.attendees, created] } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, attendees: [...m.attendees, created] } : m));
+          return created;
+        }}
+        onToggleAttendance={async (attendee) => {
+          const saved = await setMeetingAttendeePresence(
+            selectedMeeting.id,
+            attendee.id,
+            !attendee.isPresent,
+          );
+          const replace = (list: MeetingAttendee[]) => list.map(a => (a.id === saved.id ? saved : a));
+          setSelectedMeeting(prev => prev ? { ...prev, attendees: replace(prev.attendees) } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, attendees: replace(m.attendees) } : m));
+          return saved;
+        }}
+        onRemoveAttendee={async (id) => {
+          await removeMeetingAttendee(selectedMeeting.id, id);
+          setSelectedMeeting(prev => prev ? { ...prev, attendees: prev.attendees.filter(a => a.id !== id) } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, attendees: m.attendees.filter(a => a.id !== id) } : m));
+        }}
+        onAddActionItem={async (action) => {
+          const created = await addMeetingActionItem(selectedMeeting.id, {
+            taskTitle: action.task,
+            assigneeEmployeeId: action.assigneeId ?? null,
+            executingOrgEntityId: action.executingEntityId ?? null,
+            followUpEmployeeId: action.followUpId ?? null,
+            dueDate: action.dueDate,
+            actualCompletionDate: action.actualCompletionDate ?? null,
+            status: action.status,
+            priority: action.priority ?? null,
+            progress: action.progress ?? 0,
+          });
+          setSelectedMeeting(prev => prev ? { ...prev, actionItems: [...prev.actionItems, created] } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, actionItems: [...m.actionItems, created] } : m));
+          return created;
+        }}
+        onUpdateActionItem={async (action) => {
+          const saved = await updateMeetingActionItem(selectedMeeting.id, action.id, {
+            taskTitle: action.task,
+            assigneeEmployeeId: action.assigneeId ?? null,
+            executingOrgEntityId: action.executingEntityId ?? null,
+            followUpEmployeeId: action.followUpId ?? null,
+            dueDate: action.dueDate,
+            actualCompletionDate: action.actualCompletionDate ?? null,
+            status: action.status,
+            priority: action.priority ?? null,
+            progress: action.progress ?? 0,
+          });
+          const replace = (list: MeetingActionItem[]) => list.map(a => (a.id === saved.id ? saved : a));
+          setSelectedMeeting(prev => prev ? { ...prev, actionItems: replace(prev.actionItems) } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, actionItems: replace(m.actionItems) } : m));
+          return saved;
+        }}
+        onRemoveActionItem={async (id) => {
+          await removeMeetingActionItem(selectedMeeting.id, id);
+          setSelectedMeeting(prev => prev ? { ...prev, actionItems: prev.actionItems.filter(a => a.id !== id) } : prev);
+          setMeetings(prev => prev.map(m => m.id === selectedMeeting.id ? { ...m, actionItems: m.actionItems.filter(a => a.id !== id) } : m));
+        }}
+        onCreateFollowUp={async (followUp) => {
+          const typeId = followUp.typeId || meetingTypes[0]?.id || '';
+          const roomId = followUp.roomId || meetingRooms[0]?.id || '';
+          if (!typeId || !roomId) {
+            showToast('قوائم الأنواع والقاعات لم تُحمّل من الخادم بعد؛ أعد المحاولة.');
+            return;
+          }
+          try {
+            const created = await createMeeting({
+              title: followUp.title?.trim() || `اجتماع متابعة: ${selectedMeeting.title}`,
+              typeId,
+              status: 'scheduled',
+              roomId,
+              meetingDate: followUp.date || todayISO(),
+              startTime: followUp.startTime || '09:00',
+              endTime: followUp.endTime || '10:00',
+              organizerEmployeeId: currentUser?.employeeId ?? null,
+              orgEntityId: currentUser?.orgId ?? null,
+            });
+
+            // Migrate the carried-over child rows into the new meeting.
+            for (const attendee of followUp.attendees ?? []) {
+              await addMeetingAttendee(created.id, {
+                name: attendee.name,
+                role: attendee.role,
+                departmentId: attendee.departmentId,
+                isRequired: attendee.isRequired,
+              });
+            }
+            for (const item of followUp.agenda ?? []) {
+              await addMeetingAgendaItem(created.id, {
+                title: item.title,
+                duration: item.duration,
+                presenter: item.presenter,
+              });
+            }
+            for (const action of followUp.actionItems ?? []) {
+              await addMeetingActionItem(created.id, {
+                taskTitle: action.task,
+                assigneeEmployeeId: action.assigneeId ?? null,
+                executingOrgEntityId: action.executingEntityId ?? null,
+                followUpEmployeeId: action.followUpId ?? null,
+                dueDate: action.dueDate,
+                actualCompletionDate: action.actualCompletionDate ?? null,
+                status: action.status,
+                priority: action.priority ?? null,
+                progress: action.progress ?? 0,
+              });
+            }
+
+            const fresh = await loadMeetings();
+            setMeetings(fresh);
+            const refreshed = fresh.find((m) => m.id === created.id) ?? created;
+            setSelectedMeeting(refreshed);
+            showToast('تمت جدولة اجتماع المتابعة وترحيل بياناته.');
+          } catch (followUpError) {
+            showToast(followUpError instanceof ApiError ? followUpError.message : 'تعذر جدولة اجتماع المتابعة.');
+          }
         }}
       />
     );
@@ -448,7 +558,13 @@ export const MeetingModule: React.FC = () => {
       <div className="flex-1 overflow-hidden flex">
         <div className="flex-1 overflow-y-auto p-6 custom-scrollbar">
           <div className="max-w-7xl mx-auto space-y-6">
-            
+            {error && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                <span>{error}</span>
+                <button onClick={() => void reload()} className="font-bold underline">إعادة المحاولة</button>
+              </div>
+            )}
+
             {view === 'list' && (
               <>
                 {/* Quick Stats */}
@@ -472,7 +588,7 @@ export const MeetingModule: React.FC = () => {
                       <span className="text-[10px] font-black text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">اليوم</span>
                     </div>
                     <div className="text-2xl font-black text-slate-900">
-                      {meetings.filter(m => m.date === new Date().toISOString().split('T')[0]).length}
+                      {meetings.filter(m => m.date === todayISO()).length}
                     </div>
                     <div className="text-xs text-slate-500 font-bold">اجتماعات اليوم</div>
                   </div>
@@ -660,8 +776,8 @@ export const MeetingModule: React.FC = () => {
                       <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center mx-auto mb-4">
                         <Search className="w-8 h-8" />
                       </div>
-                      <h3 className="text-lg font-bold text-slate-900">لا يوجد اجتماعات</h3>
-                      <p className="text-sm text-slate-500">لم يتم العثور على أي اجتماعات تطابق بحثك</p>
+                      <h3 className="text-lg font-bold text-slate-900">{isLoading ? 'جارٍ تحميل الاجتماعات من الخادم…' : 'لا يوجد اجتماعات'}</h3>
+                      <p className="text-sm text-slate-500">{isLoading ? 'يتم جلب البيانات من PostgreSQL' : 'لم يتم العثور على أي اجتماعات تطابق بحثك'}</p>
                     </div>
                   )}
                 </div>
@@ -1108,14 +1224,14 @@ export const MeetingModule: React.FC = () => {
                 اجتماعات اليوم
               </h3>
               <div className="space-y-4">
-                {meetings.filter(m => m.date === new Date().toISOString().split('T')[0]).map(m => (
+                {meetings.filter(m => m.date === todayISO()).map(m => (
                   <div key={m.id} className="relative pl-4 border-l-2 border-blue-500 cursor-pointer hover:bg-slate-50 p-2 rounded-r-lg transition-all" onClick={() => setSelectedMeeting(m)}>
                     <div className="text-xs font-black text-blue-600">{m.startTime}</div>
                     <div className="text-sm font-bold text-slate-900 line-clamp-1">{m.title}</div>
                     <div className="text-[10px] text-slate-500">{getRoom(m.roomId)?.name}</div>
                   </div>
                 ))}
-                {meetings.filter(m => m.date === new Date().toISOString().split('T')[0]).length === 0 && (
+                {meetings.filter(m => m.date === todayISO()).length === 0 && (
                   <div className="text-[10px] font-bold text-slate-400 text-center py-4 bg-slate-50 rounded-xl">لا توجد اجتماعات مجدولة اليوم</div>
                 )}
               </div>

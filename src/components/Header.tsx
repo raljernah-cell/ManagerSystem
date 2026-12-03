@@ -23,14 +23,20 @@ import {
   Stethoscope,
   BarChart3,
   BrainCircuit,
-  Compass,
   LogOut,
   RefreshCw
 } from 'lucide-react';
-import { ModuleId, Employee, Risk, Meeting, Correspondence, OrgEntity } from '../types';
+import { ModuleId } from '../types';
 import { useTasks } from '../context/TaskContext';
 import { useArchive } from '../context/ArchiveContext';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import { EMPTY_SEARCH_INDEX, SearchIndex, loadSearchIndex } from '../api/search';
+
+const RISK_LEVEL_LABELS: Record<string, string> = {
+  low: 'منخفض',
+  medium: 'متوسط',
+  high: 'مرتفع',
+  critical: 'حرج',
+};
 
 interface HeaderProps {
   moduleName: string;
@@ -268,14 +274,11 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     ? notifications 
     : notifications.filter(n => n.category === activeNotifCategory);
 
-  // Load collections for global search
+  // Global search rows come from the API, loaded once on the first query.
   const { tasks } = useTasks();
   const { archiveItems } = useArchive();
-  const { data: employees } = useFirestoreCollection<Employee>('employees');
-  const { data: risks } = useFirestoreCollection<Risk>('risks');
-  const { data: meetings } = useFirestoreCollection<Meeting>('meetings');
-  const { data: correspondence } = useFirestoreCollection<Correspondence>('correspondence');
-  const { data: departments } = useFirestoreCollection<OrgEntity>('departments');
+  const [searchIndex, setSearchIndex] = useState<SearchIndex>(EMPTY_SEARCH_INDEX);
+  const [isIndexLoading, setIsIndexLoading] = useState(false);
 
   // Close search & notification dropdowns on click outside
   useEffect(() => {
@@ -291,8 +294,26 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Compute search results across sections and data collections
   const query = searchQuery.trim().toLowerCase();
+
+  useEffect(() => {
+    if (!query) return;
+    let active = true;
+    // Only the first load shows the spinner; later keystrokes hit the cache.
+    if (searchIndex === EMPTY_SEARCH_INDEX) setIsIndexLoading(true);
+    loadSearchIndex()
+      .then((index) => {
+        if (active) setSearchIndex(index);
+      })
+      .finally(() => {
+        if (active) setIsIndexLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [query]);
+
+  // Compute search results across sections and data collections
   const results: SearchResultItem[] = [];
 
   if (query.length > 0) {
@@ -335,18 +356,12 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     });
 
     // 2. Search Employees
-    employees.forEach(emp => {
-      if (
-        emp.name?.toLowerCase().includes(query) ||
-        emp.jobTitle?.toLowerCase().includes(query) ||
-        emp.department?.toLowerCase().includes(query) ||
-        emp.email?.toLowerCase().includes(query) ||
-        emp.phone?.toLowerCase().includes(query)
-      ) {
+    searchIndex.employees.forEach(emp => {
+      if ([emp.name, emp.jobTitle, emp.department, emp.email, emp.phone].some(value => value.toLowerCase().includes(query))) {
         results.push({
           id: `emp-${emp.id}`,
           title: emp.name,
-          subtitle: `${emp.jobTitle} • ${emp.department}`,
+          subtitle: `${emp.jobTitle || '—'} • ${emp.department || '—'}`,
           module: 'employees',
           category: 'سجل الموظفين',
           icon: <Users className="w-4 h-4 text-emerald-500" />
@@ -355,15 +370,12 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     });
 
     // 3. Search Risks
-    risks.forEach(risk => {
-      if (
-        risk.title?.toLowerCase().includes(query) ||
-        risk.description?.toLowerCase().includes(query)
-      ) {
+    searchIndex.risks.forEach(risk => {
+      if ([risk.title, risk.description].some(value => value.toLowerCase().includes(query))) {
         results.push({
           id: `risk-${risk.id}`,
           title: risk.title,
-          subtitle: `الدرجة: ${risk.inherentLevel || 'غير محدد'}`,
+          subtitle: `الدرجة: ${RISK_LEVEL_LABELS[risk.level] || risk.level || 'غير محدد'}`,
           module: 'risks',
           category: 'سجل المخاطر',
           icon: <AlertTriangle className="w-4 h-4 text-amber-500" />
@@ -372,15 +384,12 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     });
 
     // 4. Search Meetings
-    meetings.forEach(m => {
-      if (
-        m.title?.toLowerCase().includes(query) ||
-        m.organizer?.toLowerCase().includes(query)
-      ) {
+    searchIndex.meetings.forEach(m => {
+      if ([m.title, m.organizer].some(value => value.toLowerCase().includes(query))) {
         results.push({
           id: `meeting-${m.id}`,
           title: m.title,
-          subtitle: `التاريخ: ${m.date} • المنظم: ${m.organizer}`,
+          subtitle: `التاريخ: ${m.date || '—'} • المنظم: ${m.organizer || 'غير محدد'}`,
           module: 'meetings',
           category: 'الاجتماعات والمحاضر',
           icon: <Calendar className="w-4 h-4 text-purple-500" />
@@ -389,17 +398,12 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     });
 
     // 5. Search Correspondence
-    correspondence.forEach(corr => {
-      if (
-        corr.title?.toLowerCase().includes(query) ||
-        corr.serialNumber?.toLowerCase().includes(query) ||
-        corr.sender?.toLowerCase().includes(query) ||
-        corr.receiver?.toLowerCase().includes(query)
-      ) {
+    searchIndex.correspondence.forEach(corr => {
+      if ([corr.title, corr.serialNumber, corr.type, corr.status].some(value => value.toLowerCase().includes(query))) {
         results.push({
           id: `corr-${corr.id}`,
           title: corr.title,
-          subtitle: `الرقم: ${corr.serialNumber} • ${corr.sender} ➔ ${corr.receiver}`,
+          subtitle: `الرقم: ${corr.serialNumber || '—'}${corr.type ? ` • ${corr.type}` : ''}${corr.status ? ` • ${corr.status}` : ''}`,
           module: 'correspondence',
           category: 'المراسلات والمعاملات',
           icon: <FileText className="w-4 h-4 text-indigo-500" />
@@ -408,11 +412,8 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
     });
 
     // 6. Search Departments
-    departments.forEach(dept => {
-      if (
-        dept.name?.toLowerCase().includes(query) ||
-        dept.manager?.toLowerCase().includes(query)
-      ) {
+    searchIndex.departments.forEach(dept => {
+      if ([dept.name, dept.manager].some(value => value.toLowerCase().includes(query))) {
         results.push({
           id: `dept-${dept.id}`,
           title: dept.name,
@@ -495,7 +496,7 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
             <div className="p-3 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
               <span className="text-xs font-bold text-slate-600">نتائج البحث في التطبيق والشاشات</span>
               <span className="text-[10px] font-bold px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full">
-                {results.length} نتيجة
+                {isIndexLoading ? 'جارٍ تحميل البيانات…' : `${results.length} نتيجة`}
               </span>
             </div>
 

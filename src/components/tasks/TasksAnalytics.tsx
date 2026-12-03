@@ -6,14 +6,14 @@ import {
 import { Task } from '../../types';
 import { statusLabels, statusColorsHex, priorityLabels } from '../../utils/taskUtils';
 
-import { useSettings } from '../../context/SettingsContext';
+import { useTaskLookups } from '../../api/taskLookups';
 
 interface TasksAnalyticsProps {
   tasks: Task[];
 }
 
 export const TasksAnalytics: React.FC<TasksAnalyticsProps> = ({ tasks }) => {
-  const { taskStatuses, taskPriorities } = useSettings();
+  const { taskStatuses, taskPriorities } = useTaskLookups();
   
   // 1. Tasks by Status
   const statusData = Object.entries(

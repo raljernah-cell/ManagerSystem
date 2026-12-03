@@ -1,6 +1,14 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ModuleId } from '../types';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import {
+  ApiError,
+  ApiPermission,
+  ApiProfile,
+  api,
+  refreshSession,
+  setAccessToken,
+} from '../api/client';
+import { loadOrgEntities } from '../api/reference';
 
 export type DataScope = 'all' | 'branch' | 'department' | 'section' | 'own';
 
@@ -33,10 +41,15 @@ export interface UserAccount {
   username: string;
   name: string;
   email: string;
+  /** Write-only: used when creating an account. The API never returns it. */
   password?: string;
   roleId: string;
   roleName: string;
   department: string;
+  /** Owning org entity id; forms that need a required `orgId` FK read it here. */
+  orgId?: string;
+  /** Linked employee row, when the account has one (used as sender/owner). */
+  employeeId?: string;
   jobTitle?: string;
   phone?: string;
   avatar?: string;
@@ -84,164 +97,150 @@ export const ALL_MODULE_IDS: { id: ModuleId; label: string }[] = [
   { id: 'setting_security', label: 'بطاقة إعدادات: الأمان وسياسات الدخول' },
 ];
 
-const createFullPermissions = (): Record<string, ModulePermission> => {
-  const perm: Record<string, ModulePermission> = {};
-  ALL_MODULE_IDS.forEach(m => {
-    perm[m.id] = { 
-      view: true, 
-      create: true, 
-      edit: true, 
-      delete: true, 
-      approve: true,
-      export: true,
-      viewConfidential: true,
-      assign: true,
-      reopen: true,
-      viewAuditLog: true,
-      dataScope: 'all'
-    };
-  });
-  return perm;
+/** Kept for compatibility with code that still imports the former demo roles. */
+export const DEFAULT_ROLES: AppRole[] = [];
+export const DEFAULT_USERS: UserAccount[] = [];
+
+const ACTION_MAP: Record<string, keyof ModulePermission> = {
+  view: 'view',
+  create: 'create',
+  edit: 'edit',
+  delete: 'delete',
+  approve: 'approve',
+  export: 'export',
+  viewConfidential: 'viewConfidential',
+  assign: 'assign',
+  reopen: 'reopen',
+  viewAuditLog: 'viewAuditLog',
 };
 
-const createStandardPermissions = (viewAll = true, createSome = false, scope: DataScope = 'department'): Record<string, ModulePermission> => {
-  const perm: Record<string, ModulePermission> = {};
-  ALL_MODULE_IDS.forEach(m => {
-    perm[m.id] = {
-      view: viewAll,
-      create: createSome,
-      edit: false,
-      delete: false,
-      approve: false,
-      export: viewAll,
-      viewConfidential: false,
-      assign: false,
-      reopen: false,
-      viewAuditLog: false,
-      dataScope: scope
+function mapPermission(permission: ApiPermission): ModulePermission {
+  return {
+    view: permission.canView,
+    create: permission.canCreate,
+    edit: permission.canEdit,
+    delete: permission.canDelete,
+    approve: permission.canApprove,
+    export: permission.canExport,
+    viewConfidential: permission.canViewConfidential,
+    assign: permission.canAssign,
+    reopen: permission.canReopen,
+    viewAuditLog: permission.canViewAuditLog,
+    dataScope: permission.dataScope,
+    scopeTargetIds: permission.scopeTargetIds,
+    fields: permission.fields,
+  };
+}
+
+function profileToUser(profile: ApiProfile): UserAccount {
+  return {
+    id: profile.id,
+    username: profile.username,
+    name: profile.fullName,
+    email: profile.email,
+    roleId: profile.roleId,
+    roleName: profile.roleName,
+    department: profile.org?.name ?? '',
+    orgId: profile.org?.id,
+    employeeId: profile.employee?.id ?? undefined,
+    jobTitle: profile.jobTitle ?? undefined,
+    status: 'active',
+    lastLogin: profile.lastLoginAt ?? undefined,
+  };
+}
+
+function profileToRole(profile: ApiProfile): AppRole {
+  const permissions: Record<string, ModulePermission> = {};
+  for (const permission of profile.permissions) permissions[permission.moduleId] = mapPermission(permission);
+  return {
+    id: profile.roleId,
+    name: profile.roleName,
+    description: '',
+    isSystemAdmin: profile.isSystemAdmin,
+    permissions,
+  };
+}
+
+function mapApiUser(row: any): UserAccount {
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.fullName,
+    email: row.email,
+    roleId: row.roleId,
+    roleName: row.role?.name ?? '',
+    department: row.primaryOrg?.name ?? '',
+    orgId: row.primaryOrg?.id ?? undefined,
+    employeeId: row.employeeId ?? undefined,
+    jobTitle: row.jobTitle ?? undefined,
+    phone: row.phone ?? undefined,
+    status: row.status === 'inactive' || row.status === 'locked' ? 'inactive' : 'active',
+    lastLogin: row.lastLoginAt ?? undefined,
+    createdAt: row.createdAt ?? undefined,
+  };
+}
+
+function mapApiRole(row: any): AppRole {
+  const permissions: Record<string, ModulePermission> = {};
+  for (const permission of row.permissions ?? []) {
+    permissions[permission.moduleId] = {
+      view: permission.canView,
+      create: permission.canCreate,
+      edit: permission.canEdit,
+      delete: permission.canDelete,
+      approve: permission.canApprove,
+      export: permission.canExport,
+      viewConfidential: permission.canViewConf,
+      assign: permission.canAssign,
+      reopen: permission.canReopen,
+      viewAuditLog: permission.canViewAuditLog,
+      dataScope: permission.dataScope,
+      scopeTargetIds: (permission.targets ?? []).map((target: any) => target.orgEntityId),
+      fields: Object.fromEntries((permission.fieldRules ?? []).map((rule: any) => [rule.fieldKey, rule.accessLevel])),
+    };
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? '',
+    isSystemAdmin: row.isSystemAdmin,
+    permissions,
+  };
+}
+
+function rolesToApiPermissions(permissions: Record<string, ModulePermission>) {
+  return ALL_MODULE_IDS.filter((module) => permissions[module.id]).map((module) => {
+    const permission = permissions[module.id];
+    return {
+      moduleId: module.id,
+      canView: !!permission.view,
+      canCreate: !!permission.create,
+      canEdit: !!permission.edit,
+      canDelete: !!permission.delete,
+      canApprove: !!permission.approve,
+      canExport: !!permission.export,
+      canViewConfidential: !!permission.viewConfidential,
+      canAssign: !!permission.assign,
+      canReopen: !!permission.reopen,
+      canViewAuditLog: !!permission.viewAuditLog,
+      dataScope: permission.dataScope ?? 'department',
+      scopeTargetIds: permission.scopeTargetIds ?? [],
+      fields: permission.fields ?? {},
     };
   });
-  return perm;
-};
+}
 
-export const DEFAULT_ROLES: AppRole[] = [
-  {
-    id: 'role_super_admin',
-    name: 'مدير نظام عام',
-    description: 'صلاحيات مطلقة وكاملة لإدارة النظام، المستخدمين، الإعدادات، وكافة الأقسام والبيانات.',
-    isSystemAdmin: true,
-    permissions: createFullPermissions()
-  },
-  {
-    id: 'role_dept_manager',
-    name: 'مدير قسم / إدارة',
-    description: 'صلاحيات إدارة الأقسام التابعة، إسناد المهام، عقد الاجتماعات، واعتماد المراسلات.',
-    permissions: {
-      ...createStandardPermissions(true, true),
-      tasks: { view: true, create: true, edit: true, delete: true, approve: true },
-      meetings: { view: true, create: true, edit: true, delete: true, approve: true },
-      correspondence: { view: true, create: true, edit: true, delete: false, approve: true },
-      employees: { view: true, create: true, edit: true, delete: false, approve: false },
-      departments: { view: true, create: false, edit: true, delete: false, approve: false },
-      reports: { view: true, create: true, edit: false, delete: false, approve: true },
-    }
-  },
-  {
-    id: 'role_quality_risk',
-    name: 'مشرف الجودة والمخاطر',
-    description: 'صلاحيات إدارة وتقييم سجل المخاطر، مؤشرات الجودة، تقارير السلامة OVR، والسياسات.',
-    permissions: {
-      ...createStandardPermissions(true, false),
-      quality: { view: true, create: true, edit: true, delete: true, approve: true },
-      risks: { view: true, create: true, edit: true, delete: true, approve: true },
-      safety: { view: true, create: true, edit: true, delete: true, approve: true },
-      documents: { view: true, create: true, edit: true, delete: false, approve: true },
-      reports: { view: true, create: true, edit: true, delete: false, approve: true },
-    }
-  },
-  {
-    id: 'role_staff',
-    name: 'موظف تنفيذي',
-    description: 'صلاحيات إنجاز المهام المسندة، إنشاء المراسلات، حضور الاجتماعات، واستعراض الأرشيف.',
-    permissions: {
-      ...createStandardPermissions(true, false),
-      tasks: { view: true, create: true, edit: true, delete: false, approve: false },
-      meetings: { view: true, create: true, edit: false, delete: false, approve: false },
-      correspondence: { view: true, create: true, edit: false, delete: false, approve: false },
-      archive: { view: true, create: false, edit: false, delete: false, approve: false },
-    }
-  },
-  {
-    id: 'role_auditor',
-    name: 'مراقب وظيفي (عرض فقط)',
-    description: 'صلاحيات الاستعراض والقراءة فقط لجميع محتويات وتقارير النظام دون تعديل.',
-    permissions: createStandardPermissions(true, false)
-  }
-];
-
-export const DEFAULT_USERS: UserAccount[] = [
-  {
-    id: 'usr_admin',
-    username: 'admin',
-    password: '123',
-    name: 'د. خالد العتيبي',
-    email: 'raljernahw@gmail.com',
-    roleId: 'role_super_admin',
-    roleName: 'مدير نظام عام',
-    department: 'إدارة التخطيط والتطوير',
-    jobTitle: 'مدير النظام التنفيذي',
-    status: 'active',
-    lastLogin: '2026-08-20 14:30',
-    createdAt: '2026-01-01'
-  },
-  {
-    id: 'usr_manager',
-    username: 'manager',
-    password: '123',
-    name: 'د. سارة أحمد',
-    email: 's.ahmed@college.edu.sa',
-    roleId: 'role_dept_manager',
-    roleName: 'مدير قسم / إدارة',
-    department: 'الإدارة العامة للشؤون السريرية',
-    jobTitle: 'رئيسة قسم العناية المركزة',
-    status: 'active',
-    lastLogin: '2026-08-20 12:15',
-    createdAt: '2026-01-15'
-  },
-  {
-    id: 'usr_quality',
-    username: 'quality',
-    password: '123',
-    name: 'أ. سعيد الغامدي',
-    email: 's.ghamdi@college.edu.sa',
-    roleId: 'role_quality_risk',
-    roleName: 'مشرف جودة ومخاطر',
-    department: 'إدارة الجودة والاعتماد',
-    jobTitle: 'أخصائي أول جودة',
-    status: 'active',
-    lastLogin: '2026-08-19 16:45',
-    createdAt: '2026-02-01'
-  },
-  {
-    id: 'usr_employee',
-    username: 'employee',
-    password: '123',
-    name: 'م. عبد الله الشهري',
-    email: 'a.shehri@college.edu.sa',
-    roleId: 'role_staff',
-    roleName: 'موظف تنفيذي',
-    department: 'إدارة تقنية المعلومات',
-    jobTitle: 'مطور أنظمة',
-    status: 'active',
-    lastLogin: '2026-08-18 09:10',
-    createdAt: '2026-02-10'
-  }
-];
+function messageFrom(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return 'تعذر الاتصال بالخادم. تحقق من الشبكة وحاول مرة أخرى.';
+}
 
 interface AuthContextType {
   currentUser: UserAccount | null;
   currentRole: AppRole | null;
   isAuthenticated: boolean;
+  isRestoring: boolean;
   login: (usernameOrEmail: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   hasPermission: (moduleId: ModuleId, action?: keyof ModulePermission) => boolean;
@@ -261,178 +260,226 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { data: usersData, updateData: updateUsersInDb } = useFirestoreCollection<UserAccount>('app_users', DEFAULT_USERS);
-  const { data: rolesData, updateData: updateRolesInDb } = useFirestoreCollection<AppRole>('app_roles', DEFAULT_ROLES);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [currentRole, setCurrentRole] = useState<AppRole | null>(null);
+  const [isRestoring, setIsRestoring] = useState(true);
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [roles, setRoles] = useState<AppRole[]>([]);
 
-  const users = usersData && usersData.length > 0 ? usersData : DEFAULT_USERS;
-  const roles = rolesData && rolesData.length > 0 ? rolesData : DEFAULT_ROLES;
+  const applyProfile = useCallback((profile: ApiProfile) => {
+    setCurrentUser(profileToUser(profile));
+    setCurrentRole(profileToRole(profile));
+  }, []);
 
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
-    try {
-      const saved = localStorage.getItem('shifa_auth_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
+  /** Session restore: the refresh token is an HttpOnly cookie, so a reload keeps the session. */
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const restored = await refreshSession();
+        if (restored) {
+          const profile = await api.get<ApiProfile>('/auth/me');
+          if (mounted) applyProfile(profile);
+        }
+      } catch {
+        // No valid session: remain on the login screen.
+      } finally {
+        if (mounted) setIsRestoring(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [applyProfile]);
+
+  const canManageUsers = Boolean(currentRole?.isSystemAdmin || currentRole?.permissions['setting_users']?.view);
+  const canManageRoles = Boolean(currentRole?.isSystemAdmin || currentRole?.permissions['setting_roles']?.view);
+
+  const reloadUsers = useCallback(async () => {
+    if (!canManageUsers) {
+      setUsers([]);
+      return;
     }
-  });
+    try {
+      const response = await api.get<{ items: any[] }>('/users?pageSize=100');
+      setUsers((response.items ?? []).map(mapApiUser));
+    } catch (error) {
+      console.warn('users list unavailable', messageFrom(error));
+      setUsers([]);
+    }
+  }, [canManageUsers]);
+
+  const reloadRoles = useCallback(async () => {
+    if (!canManageRoles) {
+      setRoles([]);
+      return;
+    }
+    try {
+      const response = await api.get<{ items: any[] }>('/roles');
+      setRoles((response.items ?? []).map(mapApiRole));
+    } catch (error) {
+      console.warn('roles list unavailable', messageFrom(error));
+      setRoles([]);
+    }
+  }, [canManageRoles]);
 
   useEffect(() => {
-    if (currentUser) {
-      try {
-        localStorage.setItem('shifa_auth_user', JSON.stringify(currentUser));
-      } catch (err) {
-        console.error('Failed to save auth user:', err);
-      }
-    } else {
-      localStorage.removeItem('shifa_auth_user');
-    }
-  }, [currentUser]);
-
-  const currentRole = roles.find(r => r.id === currentUser?.roleId) || roles[0] || null;
+    if (!currentUser) return;
+    void reloadUsers();
+    void reloadRoles();
+  }, [currentUser?.id, reloadUsers, reloadRoles]);
 
   const login = async (usernameOrEmail: string, password: string) => {
-    const cleanInput = usernameOrEmail.trim().toLowerCase();
-    const foundUser = users.find(u => 
-      (u.username.toLowerCase() === cleanInput || u.email.toLowerCase() === cleanInput)
-    );
-
-    if (!foundUser) {
-      return { success: false, error: 'اسم المستخدم أو البريد الإلكتروني غير موجود.' };
+    try {
+      const response = await api.post<{ accessToken: string; user: any }>('/auth/login', {
+        username: usernameOrEmail.trim(),
+        password,
+      });
+      setAccessToken(response.accessToken);
+      const profile = await api.get<ApiProfile>('/auth/me');
+      applyProfile(profile);
+      return { success: true };
+    } catch (error) {
+      setAccessToken(null);
+      return { success: false, error: messageFrom(error) };
     }
-
-    if (foundUser.status === 'inactive') {
-      return { success: false, error: 'هذا الحساب معطل حالياً. يرجى التواصل مع مدير النظام.' };
-    }
-
-    // Check password if provided, or allow default demo passwords
-    if (foundUser.password && foundUser.password !== password) {
-      return { success: false, error: 'كلمة المرور غير صحيحة.' };
-    }
-
-    const updatedUser = {
-      ...foundUser,
-      lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16)
-    };
-
-    setCurrentUser(updatedUser);
-
-    // Update last login in collection
-    const updatedUsersList = users.map(u => u.id === updatedUser.id ? updatedUser : u);
-    updateUsersInDb(updatedUsersList);
-
-    return { success: true };
   };
 
   const logout = () => {
+    void api.post('/auth/logout').catch(() => undefined);
+    setAccessToken(null);
     setCurrentUser(null);
+    setCurrentRole(null);
+    setUsers([]);
+    setRoles([]);
   };
 
   const hasPermission = (moduleId: ModuleId, action: keyof ModulePermission = 'view'): boolean => {
     if (!currentUser) return false;
     if (currentRole?.isSystemAdmin) return true;
-    if (!currentRole?.permissions) return true; // fallback
-
-    const modPerm = currentRole.permissions[moduleId];
-    if (!modPerm) return false;
-    return !!modPerm[action];
+    const permission = currentRole?.permissions?.[moduleId];
+    if (!permission) return false; // deny-by-default
+    const key = ACTION_MAP[action as string];
+    return key ? Boolean(permission[key]) : false;
   };
 
   const getScopeTargetIds = (moduleId: ModuleId): string[] | undefined => {
-    if (!currentUser) return undefined;
-    if (currentRole?.isSystemAdmin) return undefined;
-    if (!currentRole?.permissions) return undefined;
-    const modPerm = currentRole.permissions[moduleId];
-    return modPerm?.scopeTargetIds;
+    if (!currentUser || currentRole?.isSystemAdmin) return undefined;
+    return currentRole?.permissions?.[moduleId]?.scopeTargetIds;
   };
 
   const getFieldPermission = (moduleId: ModuleId, fieldName: string): 'hidden' | 'read_only' | 'write' => {
     if (!currentUser) return 'hidden';
     if (currentRole?.isSystemAdmin) return 'write';
-    if (!currentRole?.permissions) return 'write'; // Fallback
-    const modPerm = currentRole.permissions[moduleId];
-    if (!modPerm || !modPerm.fields) return 'write'; // Default to write if not specified
-    return modPerm.fields[fieldName] || 'write';
+    return currentRole?.permissions?.[moduleId]?.fields?.[fieldName] ?? 'write';
   };
 
   const getDataScope = (moduleId: ModuleId): DataScope => {
     if (!currentUser) return 'own';
     if (currentRole?.isSystemAdmin) return 'all';
-    if (!currentRole?.permissions) return 'department';
-    const modPerm = currentRole.permissions[moduleId];
-    return modPerm?.dataScope || 'department';
+    return currentRole?.permissions?.[moduleId]?.dataScope ?? 'department';
+  };
+
+  const resolveOrgId = async (departmentName: string | undefined): Promise<string | undefined> => {
+    if (!departmentName) return undefined;
+    try {
+      const orgs = await loadOrgEntities();
+      return orgs.find((org) => org.name === departmentName)?.id;
+    } catch {
+      return undefined;
+    }
   };
 
   const addUser = async (userData: Omit<UserAccount, 'id' | 'createdAt'>) => {
-    const newId = `usr_${Date.now()}`;
-    const newUser: UserAccount = {
-      ...userData,
-      id: newId,
-      createdAt: new Date().toISOString().split('T')[0],
-      status: userData.status || 'active'
-    };
-    const nextUsers = [newUser, ...users];
-    await updateUsersInDb(nextUsers);
+    if (!userData.password || userData.password.length < 10) {
+      throw new Error('كلمة المرور مطلوبة ويجب أن تكون 10 أحرف على الأقل (سياسة الخادم).');
+    }
+    await api.post('/users', {
+      username: userData.username,
+      email: userData.email,
+      fullName: userData.name,
+      password: userData.password,
+      roleId: userData.roleId,
+      jobTitle: userData.jobTitle,
+      phone: userData.phone,
+      primaryOrgId: await resolveOrgId(userData.department),
+      status: userData.status === 'inactive' ? 'inactive' : 'active',
+    });
+    await reloadUsers();
   };
 
   const updateUser = async (updated: UserAccount) => {
-    const nextUsers = users.map(u => u.id === updated.id ? updated : u);
-    await updateUsersInDb(nextUsers);
+    await api.patch(`/users/${updated.id}`, {
+      fullName: updated.name,
+      email: updated.email,
+      jobTitle: updated.jobTitle,
+      phone: updated.phone,
+      roleId: updated.roleId,
+      status: updated.status,
+      primaryOrgId: await resolveOrgId(updated.department),
+    });
+    await reloadUsers();
     if (currentUser?.id === updated.id) {
-      setCurrentUser(updated);
+      const profile = await api.get<ApiProfile>('/auth/me');
+      applyProfile(profile);
     }
   };
 
   const deleteUser = async (id: string) => {
-    const nextUsers = users.filter(u => u.id !== id);
-    await updateUsersInDb(nextUsers);
-    if (currentUser?.id === id) {
-      setCurrentUser(null);
-    }
+    // The API never hard-deletes accounts: it deactivates them and revokes sessions.
+    await api.patch(`/users/${id}`, { status: 'inactive' });
+    await reloadUsers();
+    if (currentUser?.id === id) logout();
   };
 
   const addRole = async (roleData: Omit<AppRole, 'id'>) => {
-    const newRole: AppRole = {
-      ...roleData,
-      id: `role_${Date.now()}`
-    };
-    const nextRoles = [...roles, newRole];
-    await updateRolesInDb(nextRoles);
+    const code = `role_${Date.now()}`;
+    await api.post('/roles', {
+      code,
+      name: roleData.name,
+      description: roleData.description,
+      permissions: rolesToApiPermissions(roleData.permissions),
+    });
+    await reloadRoles();
   };
 
   const updateRole = async (updated: AppRole) => {
-    const nextRoles = roles.map(r => r.id === updated.id ? updated : r);
-    await updateRolesInDb(nextRoles);
+    await api.patch(`/roles/${updated.id}`, {
+      name: updated.name,
+      description: updated.description,
+      permissions: rolesToApiPermissions(updated.permissions),
+    });
+    await reloadRoles();
   };
 
-  const deleteRole = async (id: string) => {
-    const roleToDelete = roles.find(r => r.id === id);
-    if (roleToDelete?.isSystemAdmin) {
-      throw new Error('لا يمكن حذف دور مدير النظام العام الافتراضي.');
-    }
-    const nextRoles = roles.filter(r => r.id !== id);
-    await updateRolesInDb(nextRoles);
+  const deleteRole = async (_id: string) => {
+    // No delete endpoint by design: roles are referenced by users and permissions.
+    throw new Error('حذف الأدوار نهائياً غير متاح في واجهة PostgreSQL بعد؛ عطّل الدور من شاشة المستخدمين.');
   };
 
   return (
-    <AuthContext.Provider value={{
-      currentUser,
-      currentRole,
-      isAuthenticated: !!currentUser,
-      login,
-      logout,
-      hasPermission,
-      getDataScope,
-      getScopeTargetIds,
-      getFieldPermission,
-      users,
-      roles,
-      addUser,
-      updateUser,
-      deleteUser,
-      addRole,
-      updateRole,
-      deleteRole
-    }}>
+    <AuthContext.Provider
+      value={{
+        currentUser,
+        currentRole,
+        isAuthenticated: !!currentUser,
+        isRestoring,
+        login,
+        logout,
+        hasPermission,
+        getDataScope,
+        getScopeTargetIds,
+        getFieldPermission,
+        users,
+        roles,
+        addUser,
+        updateUser,
+        deleteUser,
+        addRole,
+        updateRole,
+        deleteRole,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -1,40 +1,37 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Inbox, 
-  Send, 
-  Archive, 
-  Trash2, 
-  Star, 
-  Clock, 
-  Filter, 
-  Search, 
-  Plus,
-  Mail,
-  Calendar,
-  ChevronDown,
-  RotateCcw,
-  TrendingUp
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Inbox, Send, Archive, TrendingUp } from 'lucide-react';
 import { CorrespondenceSidebar } from './correspondence/CorrespondenceSidebar';
 import { CorrespondenceList } from './correspondence/CorrespondenceList';
 import { CorrespondenceDetail } from './correspondence/CorrespondenceDetail';
 import { CorrespondenceForm } from './correspondence/CorrespondenceForm';
 import { CorrespondenceDashboard } from './correspondence/CorrespondenceDashboard';
-import { initialCorrespondence } from '../data';
 import { Correspondence, CorrespondenceFolder } from '../types';
-import { useSettings } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import { ApiError } from '../api/client';
+import {
+  createCorrespondence,
+  deleteCorrespondence,
+  loadCorrespondence,
+  setCorrespondenceStatus,
+  useCorrespondenceLookups,
+} from '../api/correspondence';
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error ? error.message : 'تعذر إكمال العملية';
+}
 
 export const CorrespondenceModule: React.FC = () => {
-  const { correspondenceTypes, correspondencePriorities, correspondenceStatuses } = useSettings();
+  const { hasPermission, currentUser } = useAuth();
+  const lookups = useCorrespondenceLookups();
+  const [correspondence, setCorrespondence] = useState<Correspondence[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [activeFolder, setActiveFolder] = useState('inbox');
   const [isDashboardView, setIsDashboardView] = useState(false);
-  const { hasPermission, getDataScope, currentUser } = useAuth();
-  const { data: correspondence, updateData: setCorrespondence, isLoading } = useFirestoreCollection<Correspondence>('correspondence', initialCorrespondence);
   const [selectedItem, setSelectedItem] = useState<Correspondence | null>(null);
   const [isComposeOpen, setIsComposeOpen] = useState(false);
-  
+
   // Advanced Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -42,55 +39,50 @@ export const CorrespondenceModule: React.FC = () => {
   const [endDate, setEndDate] = useState('');
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
 
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      setCorrespondence(await loadCorrespondence());
+      setError(null);
+    } catch (loadError) {
+      setError(errorText(loadError));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
   const folders: CorrespondenceFolder[] = [
     { id: 'dashboard', label: 'لوحة القيادة', icon: <TrendingUp className="w-4 h-4" /> },
-    { id: 'inbox', label: 'الوارد', icon: <Inbox className="w-4 h-4" />, count: correspondence.filter(c => c.statusId === 'new').length },
-    { id: 'sent', label: 'الصادر', icon: <Send className="w-4 h-4" /> },
-    { id: 'archived', label: 'الأرشيف', icon: <Archive className="w-4 h-4" />, count: correspondence.filter(c => c.statusId === 'archived').length },
-    { id: 'trash', label: 'سلة المهملات', icon: <Trash2 className="w-4 h-4" /> },
+    { id: 'inbox', label: 'الوارد', icon: <Inbox className="w-4 h-4" />, count: correspondence.filter(c => c.statusCode !== 'archived').length },
+    { id: 'sent', label: 'الصادر', icon: <Send className="w-4 h-4" />, count: correspondence.filter(c => c.typeCode === 'outgoing').length },
+    { id: 'archived', label: 'الأرشيف', icon: <Archive className="w-4 h-4" />, count: correspondence.filter(c => c.statusCode === 'archived').length },
   ];
 
+  // The server already limits rows to the caller's data scope; folders,
+  // status and date filters run on the loaded page.
   const filteredCorrespondence = useMemo(() => {
     return correspondence.filter(item => {
-      const scope = getDataScope('correspondence');
-      // For 'own' scope, they must be the sender, receiver, or directly in distribution/directives
-      const isParticipant = 
-        item.sender === currentUser?.name || 
-        item.receiver === currentUser?.name || 
-        item.distributionList?.includes(currentUser?.name || '') ||
-        item.directives?.some(d => d.user === currentUser?.name);
+      if (activeFolder === 'inbox' && item.statusCode === 'archived') return false;
+      if (activeFolder === 'archived' && item.statusCode !== 'archived') return false;
+      if (activeFolder === 'sent' && item.typeCode !== 'outgoing') return false;
 
-      if (scope === 'own' && !isParticipant) return false;
-
-      // For 'department' scope, they must be in the department of the sender/receiver
-      const isDeptParticipant = 
-        item.senderDepartment === currentUser?.department || 
-        item.receiverDepartment === currentUser?.department ||
-        isParticipant;
-
-      if (scope === 'department' && !isDeptParticipant) return false;
-
-      // Folder filtering
-      if (activeFolder === 'inbox' && item.statusId === 'archived') return false;
-      if (activeFolder === 'archived' && item.statusId !== 'archived') return false;
-      if (activeFolder === 'sent' && item.statusId === 'trash') return false; // Simple logic for demo
-      
-      // Search query filtering
-      if (searchQuery && !item.title.toLowerCase().includes(searchQuery.toLowerCase()) && 
-          !item.sender.toLowerCase().includes(searchQuery.toLowerCase()) &&
-          !item.serialNumber.toLowerCase().includes(searchQuery.toLowerCase())) {
-        return false;
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase();
+        const matches =
+          item.title.toLowerCase().includes(query) ||
+          item.sender.toLowerCase().includes(query) ||
+          item.serialNumber.toLowerCase().includes(query);
+        if (!matches) return false;
       }
-      
-      // Status filtering (especially for archive folder)
-      if (statusFilter !== 'all' && item.statusId !== statusFilter) {
-        return false;
-      }
-      
-      // Date range filtering
-      if (startDate && new Date(item.date) < new Date(startDate)) return false;
-      if (endDate && new Date(item.date) > new Date(endDate)) return false;
-      
+
+      if (statusFilter !== 'all' && item.statusId !== statusFilter) return false;
+      if (startDate && item.date && item.date < startDate) return false;
+      if (endDate && item.date && item.date > endDate) return false;
+
       return true;
     });
   }, [correspondence, activeFolder, searchQuery, statusFilter, startDate, endDate]);
@@ -102,46 +94,79 @@ export const CorrespondenceModule: React.FC = () => {
     setEndDate('');
   };
 
-  const handleSelectItem = (item: Correspondence) => {
-    setSelectedItem(item);
-    if (item.statusId === 'new') {
-      setCorrespondence(prev => prev.map(c => c.id === item.id ? { ...c, statusId: 'read' } : c));
+  const handleSaveCorrespondence = async (data: {
+    title: string;
+    content: string;
+    typeId: string;
+    priorityId: string;
+    confidentialityId?: string;
+    receiverOrgId: string;
+    receiverEmployeeId?: string;
+    templateId?: string;
+    dueDate?: string;
+  }) => {
+    if (!currentUser?.orgId) {
+      throw new Error('لا يوجد قسم مرتبط بحسابك؛ يلزم ربط المستخدم بقسم قبل إنشاء مراسلة.');
+    }
+    const registered = lookups.statuses.find(status => status.code === 'registered');
+    if (!registered) {
+      throw new Error('قائمة حالات المراسلات لم تُحمّل من الخادم بعد؛ أعد المحاولة.');
+    }
+
+    await createCorrespondence({
+      title: data.title.trim(),
+      content: data.content,
+      typeId: data.typeId,
+      priorityId: data.priorityId,
+      statusId: registered.id,
+      senderOrgId: currentUser.orgId,
+      senderEmployeeId: currentUser.employeeId ?? null,
+      receiverOrgId: data.receiverOrgId,
+      receiverEmployeeId: data.receiverEmployeeId || null,
+      confidentialityId: data.confidentialityId || null,
+      templateId: data.templateId || null,
+      correspondenceDate: new Date().toISOString().slice(0, 10),
+      dueDate: data.dueDate || null,
+    });
+
+    setIsComposeOpen(false);
+    await reload();
+  };
+
+  const handleArchive = async (id: string) => {
+    const archived = lookups.statuses.find(status => status.code === 'archived');
+    if (!archived) {
+      setError('قائمة حالات المراسلات لم تُحمّل من الخادم بعد؛ أعد المحاولة.');
+      return;
+    }
+    try {
+      await setCorrespondenceStatus(id, archived.id);
+      setSelectedItem(null);
+      await reload();
+    } catch (archiveError) {
+      setError(errorText(archiveError));
     }
   };
 
-  const handleSaveCorrespondence = (data: Correspondence) => {
-    setCorrespondence([data, ...correspondence]);
-    setIsComposeOpen(false);
-  };
-
-  const handleArchive = (id: string) => {
-    setCorrespondence(prev => prev.map(c => c.id === id ? { ...c, statusId: 'archived' } : c));
-    setSelectedItem(null);
-  };
-
-  const handleDelete = (id: string) => {
-    setCorrespondence(prev => prev.filter(c => c.id !== id));
-    setSelectedItem(null);
-  };
-
-  const handleUpdate = (updatedItem: Correspondence) => {
-    setCorrespondence(prev => prev.map(c => c.id === updatedItem.id ? updatedItem : c));
-    setSelectedItem(updatedItem);
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteCorrespondence(id);
+      setSelectedItem(null);
+      await reload();
+    } catch (deleteError) {
+      setError(errorText(deleteError));
+    }
   };
 
   const handleFolderChange = (folderId: string) => {
     setActiveFolder(folderId);
-    if (folderId === 'dashboard') {
-      setIsDashboardView(true);
-    } else {
-      setIsDashboardView(false);
-    }
+    setIsDashboardView(folderId === 'dashboard');
     setSelectedItem(null);
   };
 
   return (
     <div className="flex h-[calc(100vh-4rem)] bg-slate-100 overflow-hidden relative">
-      <CorrespondenceSidebar 
+      <CorrespondenceSidebar
         activeFolder={activeFolder}
         onSelectFolder={handleFolderChange}
         onCompose={() => setIsComposeOpen(true)}
@@ -150,16 +175,23 @@ export const CorrespondenceModule: React.FC = () => {
       />
 
       <div className="flex-1 flex flex-col min-w-0">
+        {error && (
+          <div className="flex items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+            <span>{error}</span>
+            <button onClick={() => void reload()} className="font-bold underline">إعادة المحاولة</button>
+          </div>
+        )}
         {isDashboardView ? (
           <CorrespondenceDashboard correspondence={correspondence} />
         ) : (
-          <CorrespondenceList 
-            correspondence={filteredCorrespondence} 
-            onSelect={handleSelectItem}
+          <CorrespondenceList
+            correspondence={filteredCorrespondence}
+            isLoading={isLoading}
+            onSelect={setSelectedItem}
             selectedId={selectedItem?.id}
-            types={correspondenceTypes}
-            priorities={correspondencePriorities}
-            statuses={correspondenceStatuses}
+            types={lookups.types}
+            priorities={lookups.priorities}
+            statuses={lookups.statuses}
             searchQuery={searchQuery}
             setSearchQuery={setSearchQuery}
             statusFilter={statusFilter}
@@ -176,23 +208,23 @@ export const CorrespondenceModule: React.FC = () => {
       </div>
 
       {selectedItem && (
-        <CorrespondenceDetail 
+        <CorrespondenceDetail
           item={selectedItem}
           onClose={() => setSelectedItem(null)}
           onArchive={handleArchive}
           onDelete={handleDelete}
-          onUpdate={handleUpdate}
-          types={correspondenceTypes}
-          priorities={correspondencePriorities}
+          priorities={lookups.priorities}
+          confidentialities={lookups.confidentialities}
         />
       )}
 
       {isComposeOpen && (
-        <CorrespondenceForm 
+        <CorrespondenceForm
           onClose={() => setIsComposeOpen(false)}
           onSave={handleSaveCorrespondence}
-          types={correspondenceTypes}
-          priorities={correspondencePriorities}
+          types={lookups.types}
+          priorities={lookups.priorities}
+          confidentialities={lookups.confidentialities}
         />
       )}
     </div>

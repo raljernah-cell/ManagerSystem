@@ -1,16 +1,24 @@
 import React, { useState } from 'react';
 import { X, Calendar, User, ShieldAlert, AlertTriangle, Link2, Activity, MessageSquare, History, Edit, Plus, FileText, Download } from 'lucide-react';
-import { Risk, RiskTreatmentPlan } from '../types';
-import { useSettings } from '../context/SettingsContext';
+import { Risk, RiskCategory, RiskStatus, RiskTreatmentStrategy } from '../types';
 
 interface RiskDetailModalProps {
   risk: Risk;
+  categories: RiskCategory[];
+  statuses: RiskStatus[];
+  strategies: RiskTreatmentStrategy[];
   onClose: () => void;
-  onUpdate: (updatedRisk: Risk) => void;
+  onPlanProgress: (riskId: string, planId: string, percentage: number) => void;
 }
 
-export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({ risk, onClose, onUpdate }) => {
-  const { riskCategories, riskStatuses, riskTreatmentStrategies } = useSettings();
+export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
+  risk,
+  categories: riskCategories,
+  statuses: riskStatuses,
+  strategies: riskTreatmentStrategies,
+  onClose,
+  onPlanProgress,
+}) => {
   const [activeTab, setActiveTab] = useState<'details' | 'treatment' | 'audit'>('details');
 
   const getCategoryLabel = (id: string) => riskCategories.find(c => c.id === id)?.label || id;
@@ -32,27 +40,8 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({ risk, onClose,
     critical: 'حرج',
   };
 
-  const handleAddTreatmentPlan = () => {
-    // Logic to add a new treatment plan
-    const newPlan: RiskTreatmentPlan = {
-      id: `TP-${Date.now()}`,
-      strategyId: riskTreatmentStrategies[0]?.id || 'mitigate',
-      description: 'خطة معالجة جديدة...',
-      owner: 'مالك الخطة',
-      startDate: new Date().toISOString().split('T')[0],
-      endDate: new Date().toISOString().split('T')[0],
-      resources: '',
-      completionPercentage: 0,
-      status: 'pending'
-    };
-    onUpdate({ ...risk, treatmentPlans: [...(risk.treatmentPlans || []), newPlan] });
-  };
-
   const updateTreatmentPlanProgress = (planId: string, percentage: number) => {
-    const updatedPlans = risk.treatmentPlans?.map(p => 
-      p.id === planId ? { ...p, completionPercentage: percentage, status: percentage === 100 ? 'completed' : 'in_progress' } : p
-    ) as RiskTreatmentPlan[];
-    onUpdate({ ...risk, treatmentPlans: updatedPlans });
+    onPlanProgress(risk.id, planId, percentage);
   };
 
   return (
@@ -230,13 +219,9 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({ risk, onClose,
             <div className="space-y-6 animate-in fade-in duration-300">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-black text-slate-800">خطط وإجراءات المعالجة</h3>
-                <button 
-                  onClick={handleAddTreatmentPlan}
-                  className="flex items-center gap-2 bg-primary-50 text-primary-700 px-4 py-2 rounded-xl text-xs font-black hover:bg-primary-100 transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  إضافة خطة
-                </button>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900">
+                تُقرأ الخطط من الخادم وتُحفظ نسبة إنجازها فوراً. إضافة خطة جديدة من هذه النافذة غير متاحة بعد.
               </div>
 
               {(!risk.treatmentPlans || risk.treatmentPlans.length === 0) ? (

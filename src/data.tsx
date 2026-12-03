@@ -17,7 +17,7 @@ import {
   Users,
   Settings
 } from 'lucide-react';
-import { ModuleId, ModuleInfo, OrgEntity, User, Task, Correspondence, ArchiveItem } from './types';
+import { ModuleId, ModuleInfo, OrgEntity, User, Task, ArchiveItem } from './types';
 
 export const MODULES: ModuleInfo[] = [
   { id: 'command_center', label: 'مركز القيادة', icon: 'Activity' },
@@ -211,73 +211,6 @@ export const initialTasks: Task[] = [
       { id: 'h1', user: 'المدير المناوب', action: 'اكتملت الجولة دون ملاحظات حرجة', date: '2026-07-25' }
     ]
   },
-];
-
-export const initialCorrespondence: Correspondence[] = [
-  {
-    id: 'COR-2026-001',
-    serialNumber: '2026/001/IN',
-    title: 'طلب صيانة أجهزة المختبر المركزي',
-    content: 'نحيطكم علماً بضرورة إجراء صيانة دورية عاجلة لأجهزة المختبر المركزي لضمان دقة النتائج السريرية، حيث لوحظ تكرار بعض الأخطاء في القراءات المرجعية للمحللات الكيميائية خلال الأسبوع الماضي.\n\nيرجى التكرم بتوجيه فريق الصيانة الطبية للمعاينة واتخاذ اللازم بصفة عاجلة.',
-    sender: 'د. سارة أحمد',
-    senderDepartment: 'إدارة المختبرات والخدمات الطبية',
-    receiver: 'سعادة مدير إدارة الصيانة',
-    receiverDepartment: 'إدارة الصيانة والخدمات المساندة',
-    date: '2026-08-10',
-    typeId: 'internal',
-    priorityId: 'urgent',
-    statusId: 'new',
-    confidentialityId: 'restricted',
-    tags: ['صيانة', 'عاجل'],
-    distributionList: ['مكتب المدير التنفيذي', 'قسم الجودة'],
-    directives: [
-      { user: 'المدير التنفيذي', text: 'يرجى الإفادة بتقرير مفصل عن حالة الأجهزة خلال 24 ساعة.', date: '2026-08-11 09:00' }
-    ],
-    history: [
-      { action: 'إنشاء المراسلة', user: 'د. سارة أحمد', date: '2026-08-10 08:30' },
-      { action: 'إحالة للمدير التنفيذي', user: 'نظام المراسلات', date: '2026-08-10 08:35' },
-      { action: 'إضافة توجيه إداري', user: 'المدير التنفيذي', date: '2026-08-11 09:00' }
-    ]
-  },
-  {
-    id: 'COR-2026-002',
-    serialNumber: '2026/002/EXT',
-    title: 'دعوة لحضور مؤتمر تطوير الرعاية الصحية والتحول الرقمي',
-    content: 'تتشرف وزارة الصحة بدعوتكم لحضور المؤتمر السنوي لتطوير الرعاية الصحية والتحول الرقمي في القطاع الصحي، والذي سيعقد في القاعة الكبرى بمقر الوزارة.\n\nيهدف المؤتمر لمناقشة أحدث التقنيات في إدارة السجلات الصحية الإلكترونية وتطبيقات الذكاء الاصطناعي في التشخيص المبكر.',
-    sender: 'وزارة الصحة',
-    senderDepartment: 'وكالة الوزارة للتحول الرقمي',
-    receiver: 'سعادة مدير المركز الطبي',
-    receiverDepartment: 'الإدارة التنفيذية',
-    date: '2026-08-11',
-    typeId: 'external_in',
-    priorityId: 'normal',
-    statusId: 'read',
-    confidentialityId: 'public',
-    attachments: [{ id: 'att-1', name: 'Conference_Agenda.pdf', size: '1.2 MB', type: 'pdf' }],
-    history: [
-      { action: 'استلام مراسلة خارجية', user: 'قسم الاتصالات الإدارية', date: '2026-08-11 11:15' },
-      { action: 'عرض على مدير المركز', user: 'سكرتارية المدير', date: '2026-08-11 13:00' }
-    ]
-  },
-  {
-    id: 'COR-2026-003',
-    serialNumber: '2026/003/CIR',
-    title: 'تعميم إداري بشأن الالتزام بالزي الرسمي وساعات العمل المقررة',
-    content: 'بناءً على مقتضيات مصلحة العمل وضماناً لتقديم أفضل الخدمات للمراجعين، نؤكد على جميع الموظفين (الكادر الطبي والإداري) ضرورة الالتزام بالزي الرسمي المعتمد وساعات الدوام المقررة في عقود العمل.\n\nسيتم رصد حالات عدم الالتزام واتخاذ الإجراءات النظامية المتبعة في هذا الشأن.',
-    sender: 'إدارة الموارد البشرية',
-    senderDepartment: 'إدارة الموارد البشرية والتدريب',
-    receiver: 'كافة منسوبي المنشأة',
-    receiverDepartment: 'كافة الأقسام الطبية والإدارية',
-    date: '2026-08-12',
-    typeId: 'circular',
-    priorityId: 'normal',
-    statusId: 'new',
-    confidentialityId: 'public',
-    history: [
-      { action: 'إنشاء تعميم', user: 'مدير الموارد البشرية', date: '2026-08-12 10:00' },
-      { action: 'اعتماد ونشر', user: 'المدير التنفيذي', date: '2026-08-12 10:30' }
-    ]
-  }
 ];
 
 export const getIcon = (iconName: string, className?: string) => {

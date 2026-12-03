@@ -1,66 +1,60 @@
-import React, { useState } from 'react';
-import { Users, Search, Plus, Filter, Mail, Phone, MoreHorizontal, UserPlus, Printer, FileSpreadsheet, Download } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Users, Search, Mail, Phone, MoreHorizontal, UserPlus, Printer, FileSpreadsheet } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { initialOrgChart } from '../data';
 import { CreateEmployeeModal } from './employees/CreateEmployeeModal';
 import { EmployeeDetailSlideOver } from './employees/EmployeeDetailSlideOver';
 import { EmployeeReportModal } from './employees/EmployeeReportModal';
 import { EmployeesFullReportModal } from './employees/EmployeesFullReportModal';
 import { useSettings } from '../context/SettingsContext';
 import { AnimatePresence } from 'motion/react';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
 import { useAuth } from '../context/AuthContext';
+import { api, ApiError, Paged } from '../api/client';
+import { useOrgEntities } from '../api/reference';
 
 import { Employee } from '../types';
 
-const initialEmployees: Employee[] = [
-  { 
-    id: 'EMP001', 
-    name: 'د. عبدالله محمد', 
-    role: 'طبيب استشاري', 
-    jobTitle: 'المدير العام التنفيذي', 
-    department: 'رئيس الهيئة', 
-    email: 'abdullah@example.com', 
-    phone: '0501234567', 
-    status: 'active', 
-    address: 'الرياض، حي الملقا', 
-    photo: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&h=100&fit=crop',
-    documents: [
-      { id: 'd1', name: 'الهوية الوطنية.pdf', size: '1.2 MB', date: '2026-01-10', type: 'pdf' },
-      { id: 'd2', name: 'عقد العمل.pdf', size: '2.5 MB', date: '2026-01-10', type: 'pdf' }
-    ],
-    assessments: [
-      { id: 'as1', date: '2025-12-30', score: 4.8, grade: 'A+', criteria: [{ label: 'الدقة التشخيصية', score: 4.8 }, { label: 'الالتزام بالبروتوكولات', score: 4.9 }], comments: 'أداء ممتاز وتفاني في العمل' }
-    ]
-  },
-  { 
-    id: 'EMP002', 
-    name: 'أ. سارة أحمد', 
-    role: 'إداري', 
-    jobTitle: 'مدير عام الموارد البشرية', 
-    department: 'الإدارة العامة للموارد البشرية', 
-    email: 'sara@example.com', 
-    phone: '0507654321', 
-    status: 'active', 
-    address: 'الرياض، حي الصحافة', 
-    photo: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop',
-    documents: [
-      { id: 'd1', name: 'شهادة التخرج.pdf', size: '1.8 MB', date: '2026-02-15', type: 'pdf' }
-    ],
-    assessments: [
-      { id: 'as1', date: '2025-12-25', score: 4.5, grade: 'A', criteria: [{ label: 'سرعة الإنجاز', score: 4.5 }, { label: 'دقة البيانات', score: 4.5 }], comments: 'قيادة متميزة لقسم الموارد البشرية' }
-    ]
-  },
-  { id: 'EMP003', name: 'د. فيصل خالد', role: 'طبيب استشاري', jobTitle: 'استشاري جراحة قلب', department: 'الإدارة العامة للشؤون السريرية', email: 'faisal@example.com', phone: '0501112223', status: 'on_leave', address: 'الرياض، حي النخيل', photo: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&h=100&fit=crop' },
-  { id: 'EMP004', name: 'أ. ريم علي', role: 'إداري', jobTitle: 'أخصائي أول جودة وسلامة مرضي', department: 'إدارة الجودة', email: 'reem@example.com', phone: '0504445556', status: 'active', address: 'الرياض، حي الياسمين', photo: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=100&h=100&fit=crop' },
-  { id: 'EMP005', name: 'أ. منى ناصر', role: 'إداري', jobTitle: 'سكرتير مكتب المدير العام', department: 'رئيس الهيئة', email: 'mona@example.com', phone: '0507778889', status: 'active', address: 'الرياض، حي العقيق', photo: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=100&h=100&fit=crop' },
-];
+/** Row shape of `GET /employees` (scoped by the server). */
+interface ApiEmployeeRow {
+  id: string;
+  employeeCode?: string | null;
+  fullName: string;
+  jobTitle: string;
+  roleLabel?: string | null;
+  orgEntityId: string;
+  orgEntity?: { id: string; name: string } | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  status: 'active' | 'on_leave' | 'inactive';
+}
+
+const toEmployee = (row: ApiEmployeeRow): Employee => ({
+  id: row.id,
+  employeeCode: row.employeeCode ?? undefined,
+  orgEntityId: row.orgEntityId,
+  name: row.fullName,
+  role: row.roleLabel ?? '',
+  jobTitle: row.jobTitle,
+  department: row.orgEntity?.name ?? '',
+  email: row.email ?? '',
+  phone: row.phone ?? '',
+  address: row.address ?? undefined,
+  status: row.status,
+});
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error ? error.message : 'تعذر إكمال العملية';
+}
 
 export const EmployeesModule: React.FC = () => {
-  const { employeeStatuses, employeeRoles, facilityName } = useSettings();
-  const { data: employees, updateData: setEmployees, isLoading } = useFirestoreCollection<Employee>('employees', initialEmployees);
+  const { employeeStatuses, facilityName } = useSettings();
+  const { departments } = useOrgEntities();
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const { hasPermission, getDataScope, currentUser } = useAuth();
+  const { hasPermission } = useAuth();
 
   const [filterDept, setFilterDept] = useState('all');
   const [filterRole, setFilterRole] = useState('all');
@@ -70,13 +64,42 @@ export const EmployeesModule: React.FC = () => {
   const [reportEmployee, setReportEmployee] = useState<Employee | null>(null);
   const [isFullReportOpen, setIsFullReportOpen] = useState(false);
 
-  const filteredEmployees = employees.filter(emp => {
-    const scope = getDataScope('employees');
-    if (scope === 'own' && emp.id !== currentUser?.id && emp.name !== currentUser?.name) return false;
-    if (scope === 'department' && emp.department !== currentUser?.department && emp.name !== currentUser?.name) return false;
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const response = await api.get<Paged<ApiEmployeeRow>>('/employees?pageSize=200&sort=fullName&order=asc');
+      setEmployees((response.items ?? []).map(toEmployee));
+      setError(null);
+    } catch (loadError) {
+      setError(errorText(loadError));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-    const matchesSearch = emp.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                         emp.id.toLowerCase().includes(searchTerm.toLowerCase());
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const statusLabel = (status: Employee['status']) =>
+    employeeStatuses.find(item => item.id === status)?.label ?? status;
+
+  // Role options come from the loaded rows: the settings list is a free-text
+  // default that does not match every stored `roleLabel`.
+  const roleOptions: string[] = [];
+  employees.forEach(emp => {
+    if (emp.role && !roleOptions.includes(emp.role)) roleOptions.push(emp.role);
+  });
+  roleOptions.sort((a, b) => a.localeCompare(b, 'ar'));
+
+  // The server already limits rows to the caller's data scope; only the
+  // on-screen search/filters remain here.
+  const filteredEmployees = employees.filter(emp => {
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch = !q
+      || emp.name.toLowerCase().includes(q)
+      || (emp.employeeCode ?? '').toLowerCase().includes(q)
+      || emp.email.toLowerCase().includes(q);
     const matchesDept = filterDept === 'all' || emp.department === filterDept;
     const matchesRole = filterRole === 'all' || emp.role === filterRole;
     return matchesSearch && matchesDept && matchesRole;
@@ -84,7 +107,7 @@ export const EmployeesModule: React.FC = () => {
 
   const handleExportExcel = () => {
     const data = filteredEmployees.map(emp => ({
-      'رقم الموظف': emp.id,
+      'رقم الموظف': emp.employeeCode || emp.id.slice(0, 8),
       'الاسم': emp.name,
       'المسمى الوظيفي': emp.jobTitle,
       'الإدارة': emp.department,
@@ -92,7 +115,7 @@ export const EmployeesModule: React.FC = () => {
       'البريد الإلكتروني': emp.email,
       'رقم الهاتف': emp.phone,
       'العنوان': emp.address || '',
-      'الحالة': emp.status === 'active' ? 'نشط' : 'إجازة / غير نشط'
+      'الحالة': statusLabel(emp.status)
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(data);
@@ -101,63 +124,45 @@ export const EmployeesModule: React.FC = () => {
     XLSX.writeFile(workbook, `تقرير_الموظفين_${new Date().toLocaleDateString('ar-SA')}.xlsx`);
   };
 
-  const handleSaveEmployee = (newEmployee: Employee) => {
-    const trimmedName = newEmployee.name.trim().toLowerCase();
-    const trimmedPhone = newEmployee.phone.trim();
-    const trimmedEmail = newEmployee.email?.trim().toLowerCase();
+  const handleSaveEmployee = async (form: any) => {
+    const name = String(form.name ?? '').trim();
+    const phone = String(form.phone ?? '').trim();
+    const email = String(form.email ?? '').trim();
+    const others = employees.filter(emp => emp.id !== editingEmployee?.id);
+
+    // Only rows the clerk can see are comparable here; the server still owns
+    // the enforced constraint (unique email → 400 DUPLICATE_VALUE).
+    if (others.some(emp => emp.name.trim().toLowerCase() === name.toLowerCase())) {
+      throw new Error(`عذراً، اسم الموظف (${name}) مكرر ومسجل مسبقاً.`);
+    }
+    if (phone && others.some(emp => emp.phone.trim() === phone)) {
+      throw new Error(`عذراً، رقم الجوال (${phone}) مُسجل مسبقاً لموظف آخر.`);
+    }
+    if (email && others.some(emp => emp.email.trim().toLowerCase() === email.toLowerCase())) {
+      throw new Error(`عذراً، البريد الإلكتروني (${email}) مُسجل مسبقاً لموظف آخر.`);
+    }
+
+    const payload = {
+      fullName: name,
+      jobTitle: String(form.jobTitle ?? '').trim(),
+      roleLabel: form.role || null,
+      orgEntityId: form.orgEntityId,
+      email: email || null,
+      phone: phone || null,
+      address: String(form.address ?? '').trim() || null,
+      status: form.status,
+    };
 
     if (editingEmployee) {
-      // Check duplicates excluding current employee
-      const duplicateName = employees.find(emp => emp.id !== editingEmployee.id && emp.name.trim().toLowerCase() === trimmedName);
-      if (duplicateName) {
-        alert(`عذراً، اسم الموظف (${newEmployee.name.trim()}) مكرر ومسجل مسبقاً.`);
-        return;
-      }
-      if (trimmedPhone) {
-        const duplicatePhone = employees.find(emp => emp.id !== editingEmployee.id && emp.phone.trim() === trimmedPhone);
-        if (duplicatePhone) {
-          alert(`عذراً، رقم الجوال (${trimmedPhone}) مُسجل مسبقاً للموظف (${duplicatePhone.name}).`);
-          return;
-        }
-      }
-      if (trimmedEmail) {
-        const duplicateEmail = employees.find(emp => emp.id !== editingEmployee.id && emp.email?.trim().toLowerCase() === trimmedEmail);
-        if (duplicateEmail) {
-          alert(`عذراً، البريد الإلكتروني (${newEmployee.email?.trim()}) مُسجل مسبقاً للموظف (${duplicateEmail.name}).`);
-          return;
-        }
-      }
-
-      setEmployees(employees.map(emp => emp.id === newEmployee.id ? newEmployee : emp));
-      if (selectedEmployee?.id === newEmployee.id) {
-        setSelectedEmployee(newEmployee);
-      }
+      await api.patch(`/employees/${editingEmployee.id}`, payload);
     } else {
-      // Check duplicates for new employee
-      const duplicateName = employees.find(emp => emp.name.trim().toLowerCase() === trimmedName);
-      if (duplicateName) {
-        alert(`عذراً، اسم الموظف (${newEmployee.name.trim()}) مكرر ومسجل مسبقاً في النظام.`);
-        return;
-      }
-      if (trimmedPhone) {
-        const duplicatePhone = employees.find(emp => emp.phone.trim() === trimmedPhone);
-        if (duplicatePhone) {
-          alert(`عذراً، رقم الجوال (${trimmedPhone}) مُسجل مسبقاً للموظف (${duplicatePhone.name}).`);
-          return;
-        }
-      }
-      if (trimmedEmail) {
-        const duplicateEmail = employees.find(emp => emp.email?.trim().toLowerCase() === trimmedEmail);
-        if (duplicateEmail) {
-          alert(`عذراً، البريد الإلكتروني (${newEmployee.email?.trim()}) مُسجل مسبقاً للموظف (${duplicateEmail.name}).`);
-          return;
-        }
-      }
-
-      setEmployees([newEmployee, ...employees]);
+      await api.post('/employees', payload);
     }
+
     setIsModalOpen(false);
     setEditingEmployee(null);
+    setSelectedEmployee(null);
+    await reload();
   };
 
   const handleEditFromSlideOver = () => {
@@ -165,6 +170,8 @@ export const EmployeesModule: React.FC = () => {
     setIsModalOpen(true);
   };
 
+  // Documents/assessments are still client-side (no server storage yet); keep
+  // them in memory for this session without touching the employee row.
   const handleUpdateEmployee = (updatedEmployee: Employee) => {
     setEmployees(employees.map(emp => emp.id === updatedEmployee.id ? updatedEmployee : emp));
     setSelectedEmployee(updatedEmployee);
@@ -231,7 +238,7 @@ export const EmployeesModule: React.FC = () => {
             onChange={(e) => setFilterDept(e.target.value)}
           >
             <option value="all">جميع الإدارات</option>
-            {initialOrgChart.map((dept) => (
+            {departments.map((dept) => (
               <option key={dept.id} value={dept.name}>
                 {dept.name}
               </option>
@@ -243,15 +250,19 @@ export const EmployeesModule: React.FC = () => {
             onChange={(e) => setFilterRole(e.target.value)}
           >
             <option value="all">جميع الأدوار</option>
-            {employeeRoles.map((role, idx) => (
-              <option key={idx} value={role}>{role}</option>
+            {roleOptions.map(role => (
+              <option key={role} value={role}>{role}</option>
             ))}
           </select>
-          <button className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors">
-            <Filter className="w-5 h-5 text-slate-500" />
-          </button>
         </div>
       </div>
+
+      {error && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button onClick={() => void reload()} className="font-bold underline">إعادة المحاولة</button>
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
@@ -268,7 +279,12 @@ export const EmployeesModule: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filteredEmployees.map((emp) => (
+              {isLoading && (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-sm text-slate-400">جارٍ تحميل الموظفين من الخادم…</td>
+                </tr>
+              )}
+              {!isLoading && filteredEmployees.map((emp) => (
                 <tr 
                   key={emp.id} 
                   className="border-b border-slate-100 hover:bg-slate-50/50 transition-colors group cursor-pointer"
@@ -277,15 +293,11 @@ export const EmployeesModule: React.FC = () => {
                   <td className="py-4 px-6">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-primary-50 flex items-center justify-center text-primary-700 font-bold border border-primary-100 group-hover:scale-105 transition-transform overflow-hidden">
-                        {emp.photo ? (
-                          <img src={emp.photo} alt={emp.name} className="w-full h-full object-cover" />
-                        ) : (
-                          emp.name.charAt(0)
-                        )}
+                        {emp.name.charAt(0)}
                       </div>
                       <div>
                         <div className="font-bold text-slate-800 text-sm">{emp.name}</div>
-                        <div className="text-xs text-slate-400 font-mono">{emp.id}</div>
+                        <div className="text-xs text-slate-400 font-mono">{emp.employeeCode || emp.id.slice(0, 8)}</div>
                       </div>
                     </div>
                   </td>
@@ -295,18 +307,18 @@ export const EmployeesModule: React.FC = () => {
                   </td>
                   <td className="py-4 px-6">
                     <div className="inline-flex items-center px-2 py-1 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">
-                      {emp.role}
+                      {emp.role || '—'}
                     </div>
                   </td>
                   <td className="py-4 px-6">
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center gap-2 text-xs text-slate-500">
                         <Mail className="w-3 h-3" />
-                        {emp.email}
+                        {emp.email || '—'}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-slate-500">
                         <Phone className="w-3 h-3" />
-                        {emp.phone}
+                        {emp.phone || '—'}
                       </div>
                     </div>
                   </td>
@@ -351,7 +363,7 @@ export const EmployeesModule: React.FC = () => {
             </tbody>
           </table>
         </div>
-        {filteredEmployees.length === 0 && (
+        {!isLoading && !error && filteredEmployees.length === 0 && (
           <div className="p-12 text-center">
             <Users className="w-12 h-12 text-slate-200 mx-auto mb-4" />
             <h3 className="text-lg font-bold text-slate-700 mb-1">لا يوجد موظفين</h3>

@@ -1,15 +1,11 @@
 import React, { useState } from 'react';
 import { User, Users, Plus, Search, Filter, Pencil, Trash2, Shield, CheckCircle2, XCircle, KeyRound, Mail, Phone, Building2, UserPlus, X, Loader2 } from 'lucide-react';
 import { useAuth, UserAccount } from '../../context/AuthContext';
-import { useAuditLog } from '../../context/AuditLogContext';
-import { useFirestoreCollection } from '../../hooks/useFirestoreCollection';
-import { initialOrgChart } from '../../data';
-import { OrgEntity } from '../../types';
+import { useOrgEntities } from '../../api/reference';
 
 export const UsersManagementTab: React.FC = () => {
   const { users, roles, addUser, updateUser, deleteUser, currentUser } = useAuth();
-  const { logAction } = useAuditLog();
-  const { data: departments } = useFirestoreCollection<OrgEntity>('departments', initialOrgChart);
+  const { departments } = useOrgEntities();
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -134,29 +130,6 @@ export const UsersManagementTab: React.FC = () => {
           phone: formData.phone.trim(),
           status: formData.status
         });
-
-        await logAction({
-          userId: currentUser?.id || 'usr-current',
-          userName: currentUser?.name || 'مدير النظام',
-          userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-          userRole: currentUser?.roleName || 'مدير النظام',
-          department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-          module: 'إدارة المستخدمين',
-          action: 'UPDATE',
-          entityType: 'حساب مستخدم',
-          entityId: editingUser.id,
-          entityName: formData.name.trim(),
-          description: `تحديث بيانات حساب المستخدم (${formData.name.trim()}) وتعديل المسمى الوظيفي والدور إلى [${roleName}].`,
-          ipAddress: '192.168.1.104',
-          deviceInfo: 'Web Console Client',
-          severity: 'info',
-          status: 'success',
-          changes: [
-            { field: 'roleName', fieldLabel: 'الدور الوظيفي', oldValue: editingUser.roleName, newValue: roleName },
-            { field: 'department', fieldLabel: 'القسم', oldValue: editingUser.department, newValue: formData.department.trim() },
-            { field: 'status', fieldLabel: 'الحالة', oldValue: editingUser.status, newValue: formData.status }
-          ]
-        });
       } else {
         const newUserId = `usr-${Date.now()}`;
         await addUser({
@@ -170,29 +143,6 @@ export const UsersManagementTab: React.FC = () => {
           jobTitle: formData.jobTitle.trim(),
           phone: formData.phone.trim(),
           status: formData.status
-        });
-
-        await logAction({
-          userId: currentUser?.id || 'usr-current',
-          userName: currentUser?.name || 'مدير النظام',
-          userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-          userRole: currentUser?.roleName || 'مدير النظام',
-          department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-          module: 'إدارة المستخدمين',
-          action: 'CREATE',
-          entityType: 'حساب مستخدم جديد',
-          entityId: newUserId,
-          entityName: formData.name.trim(),
-          description: `إنشاء حساب مستخدم جديد باسم (${formData.name.trim()}) ومنحه دور [${roleName}] بقسم [${formData.department.trim()}].`,
-          ipAddress: '192.168.1.104',
-          deviceInfo: 'Web Console Client',
-          severity: 'info',
-          status: 'success',
-          changes: [
-            { field: 'username', fieldLabel: 'اسم المستخدم', oldValue: 'غير موجود', newValue: formData.username.trim() },
-            { field: 'email', fieldLabel: 'البريد الإلكتروني', oldValue: 'غير موجود', newValue: formData.email.trim() },
-            { field: 'roleName', fieldLabel: 'الدور الوظيفي', oldValue: 'غير موجود', newValue: roleName }
-          ]
         });
       }
 
@@ -208,27 +158,6 @@ export const UsersManagementTab: React.FC = () => {
   const handleToggleStatus = async (u: UserAccount) => {
     const nextStatus = u.status === 'active' ? 'inactive' : 'active';
     await updateUser({ ...u, status: nextStatus });
-
-    await logAction({
-      userId: currentUser?.id || 'usr-current',
-      userName: currentUser?.name || 'مدير النظام',
-      userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-      userRole: currentUser?.roleName || 'مدير النظام',
-      department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-      module: 'إدارة المستخدمين',
-      action: 'UPDATE',
-      entityType: 'حساب مستخدم',
-      entityId: u.id,
-      entityName: u.name,
-      description: `تغيير حالة حساب المستخدم (${u.name}) إلى [${nextStatus === 'active' ? 'نشط' : 'معطل'}].`,
-      ipAddress: '192.168.1.104',
-      deviceInfo: 'Web Console Client',
-      severity: 'warning',
-      status: 'success',
-      changes: [
-        { field: 'status', fieldLabel: 'حالة الحساب', oldValue: u.status, newValue: nextStatus }
-      ]
-    });
   };
 
   const handleDelete = async (u: UserAccount) => {
@@ -238,27 +167,6 @@ export const UsersManagementTab: React.FC = () => {
     }
     if (confirm(`هل أنت تأكد من حذف المستخدم "${u.name}"؟`)) {
       await deleteUser(u.id);
-
-      await logAction({
-        userId: currentUser?.id || 'usr-current',
-        userName: currentUser?.name || 'مدير النظام',
-        userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-        userRole: currentUser?.roleName || 'مدير النظام',
-        department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-        module: 'إدارة المستخدمين',
-        action: 'DELETE',
-        entityType: 'حساب مستخدم',
-        entityId: u.id,
-        entityName: u.name,
-        description: `حذف حساب المستخدم النهائي (${u.name}) واسم المستخدم (${u.username}) من قاعدة البيانات.`,
-        ipAddress: '192.168.1.104',
-        deviceInfo: 'Web Console Client',
-        severity: 'critical',
-        status: 'success',
-        changes: [
-          { field: 'account', fieldLabel: 'حساب المستخدم', oldValue: u.name, newValue: 'موضوع في سلة المحذوفات / تم الحذف' }
-        ]
-      });
     }
   };
 

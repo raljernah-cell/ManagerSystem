@@ -3,12 +3,13 @@ import { Task } from '../types';
 import { Calendar, CheckCircle, Clock, Filter, MoreHorizontal, Plus, User, LayoutGrid, List, BarChart3, AlertTriangle, CheckCircle2, ListChecks, Paperclip, MessageSquare, X, Download, FileText, BarChart2, Printer } from 'lucide-react';
 import { priorityColors, priorityLabels, statusColors, statusLabels, statusColorsHex, getDateStatus } from '../utils/taskUtils';
 import { useSettings } from '../context/SettingsContext';
+import { useTaskLookups } from '../api/taskLookups';
 import { TaskBoard } from './tasks/TaskBoard';
 import { TaskSlideOver } from './tasks/TaskSlideOver';
 import { CreateTaskModal } from './tasks/CreateTaskModal';
 import { TasksAnalytics } from './tasks/TasksAnalytics';
 import { TaskReportModal } from './tasks/TaskReportModal';
-import { initialOrgChart } from '../data';
+import { useOrgEntities } from '../api/reference';
 import { useAuth } from '../context/AuthContext';
 import { useTasks } from '../context/TaskContext';
 import * as XLSX from 'xlsx';
@@ -28,15 +29,34 @@ export const TasksModule: React.FC = () => {
     countryName, 
     countryNameEn, 
     logo,
-    taskSignatures,
-    taskStatuses,
-    taskTypes,
-    taskPriorities
+    taskSignatures
   } = useSettings();
+  const { taskStatuses, taskPriorities } = useTaskLookups();
+  // What a status *means* comes from its `phase` in the reference list, so
+  // renamed or newly added statuses are counted correctly with no code literals.
+  const statusIdsForPhase = (...phases: string[]) =>
+    new Set(
+      taskStatuses
+        .filter(status => status.phase && phases.includes(status.phase))
+        .map(status => status.id),
+    );
+  const todoStatusIds = statusIdsForPhase('todo');
+  const inProgressStatusIds = statusIdsForPhase('in_progress');
+  const completedStatusIds = statusIdsForPhase('completed');
+  const delayedStatusIds = statusIdsForPhase('delayed');
+  const closedStatusIds = [...statusIdsForPhase('completed', 'closed')];
+  const closedStatusId = taskStatuses.find(status => status.phase === 'closed')?.id;
+  const isOverdue = (task: Task) => getDateStatus(task.dueDate, task.status, closedStatusIds) === 'overdue';
+  const isDelayedTask = (task: Task) => delayedStatusIds.has(task.status) || isOverdue(task);
+  const isCompletedTask = (task: Task) => completedStatusIds.has(task.status);
   const { tasks, setTasks } = useTasks();
+  const { departments } = useOrgEntities();
   const [filter, setFilter] = useState('all');
   const [viewMode, setViewMode] = useState<'list' | 'board' | 'analytics'>('list');
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  // The open panel always reads the task from the list, so server ids replaced
+  // after a reload are what it shows and sends back.
+  const selectedTask = tasks.find(t => t.id === selectedTaskId) ?? null;
   const [selectedPrintTask, setSelectedPrintTask] = useState<Task | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -84,17 +104,17 @@ export const TasksModule: React.FC = () => {
       return task.department === currentUser?.department;
     }
     if (filter === 'delayed') {
-      return getDateStatus(task.dueDate, task.status) === 'overdue';
+      return isOverdue(task);
     }
     return true;
   });
 
   const stats = {
     total: tasks.length,
-    todo: tasks.filter(t => t.status === 'pending' || t.status === 'new').length,
-    inProgress: tasks.filter(t => t.status === 'in_progress').length,
-    delayed: tasks.filter(t => getDateStatus(t.dueDate, t.status) === 'overdue').length,
-    completed: tasks.filter(t => t.status === 'completed').length,
+    todo: tasks.filter(t => todoStatusIds.has(t.status)).length,
+    inProgress: tasks.filter(t => inProgressStatusIds.has(t.status)).length,
+    delayed: tasks.filter(isOverdue).length,
+    completed: tasks.filter(isCompletedTask).length,
     myTasks: tasks.filter(t => t.assignee === currentUser?.name).length
   };
 
@@ -110,7 +130,7 @@ export const TasksModule: React.FC = () => {
         { id: `h${Date.now()}`, user: currentUser?.name, action: 'تم إنشاء المهمة', date: new Date().toISOString().split('T')[0] }
       ]
     };
-    setTasks([newTask, ...tasks]);
+    setTasks(prev => [newTask, ...prev]);
     setIsCreateModalOpen(false);
   };
 
@@ -286,7 +306,7 @@ export const TasksModule: React.FC = () => {
       if (t.id === taskId) {
         return {
           ...t,
-          status: 'closed_non_final',
+          status: closedStatusId ?? 'closed_non_final',
           history: [
             {
               id: `h${Date.now()}`,
@@ -300,17 +320,16 @@ export const TasksModule: React.FC = () => {
       }
       return t;
     }));
-    setSelectedTask(null);
+    setSelectedTaskId(null);
   };
 
   const handleUpdateTask = (updatedTask: Task) => {
-    setTasks(tasks.map(t => t.id === updatedTask.id ? updatedTask : t));
-    setSelectedTask(updatedTask);
+    setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t));
   };
 
   const renderTable = (tasksToRender: Task[] = filteredTasks, groupByStatus: boolean = false) => {
     const renderRow = (task: Task) => {
-      const dateStatus = getDateStatus(task.dueDate, task.status);
+      const dateStatus = getDateStatus(task.dueDate, task.status, closedStatusIds);
       const rowClass = dateStatus === 'overdue' 
         ? 'bg-red-50 hover:bg-red-100/80 border-b border-red-100' 
         : dateStatus === 'due_soon' 
@@ -318,8 +337,8 @@ export const TasksModule: React.FC = () => {
         : 'hover:bg-slate-50 border-b border-slate-50';
         
       return (
-        <tr key={task.id} onClick={() => !isPrintPreview && setSelectedTask(task)} className={`transition-colors group ${!isPrintPreview && 'cursor-pointer'} ${rowClass}`}>
-          <td className={`py-3 px-2 font-medium text-slate-500 font-mono ${!isPrintPreview && 'px-5'}`}>{task.id}</td>
+        <tr key={task.id} onClick={() => !isPrintPreview && setSelectedTaskId(task.id)} className={`transition-colors group ${!isPrintPreview && 'cursor-pointer'} ${rowClass}`}>
+          <td className={`py-3 px-2 font-medium text-slate-500 font-mono ${!isPrintPreview && 'px-5'}`}>{task.reference ?? task.id}</td>
           <td className={`py-3 px-2 ${!isPrintPreview && 'px-5'}`}>
             <div className="font-medium text-slate-800 mb-1 break-words whitespace-normal">{task.title}</div>
             <div className={`flex items-center gap-2 ${isPrintPreview ? 'hidden' : ''}`}>
@@ -436,7 +455,7 @@ export const TasksModule: React.FC = () => {
       );
     };
 
-    const statuses = taskStatuses.length > 0 ? taskStatuses.map(s => s.id) : ['pending', 'in_progress', 'delayed', 'postponed', 'completed', 'cancelled', 'closed_non_final'];
+    const statuses = taskStatuses.map(s => s.id);
 
     return (
       <div className={`${isPrintPreview ? 'w-full' : 'overflow-x-auto flex-1 custom-scrollbar'}`}>
@@ -485,6 +504,17 @@ export const TasksModule: React.FC = () => {
     acc[dept].push(task);
     return acc;
   }, {} as Record<string, Task[]>);
+
+  // Status distribution comes straight from the ordered reference list, so a
+  // renamed, recoloured or added status appears here with its own label/colour.
+  const reportTasks = (Object.values(tasksByDepartment) as Task[][]).flat();
+  const statusDistribution = taskStatuses
+    .map(status => ({
+      name: status.label,
+      value: reportTasks.filter(t => t.status === status.id).length,
+      color: status.color,
+    }))
+    .filter(entry => entry.value > 0);
 
   return (
     <>
@@ -561,7 +591,7 @@ export const TasksModule: React.FC = () => {
             className="px-3 py-2 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-primary-100 focus:border-primary-500 outline-none transition-all bg-white min-w-[140px]"
           >
             <option value="">كل الإدارات</option>
-            {initialOrgChart.map(dept => (
+            {departments.map(dept => (
               <option key={dept.id} value={dept.name}>{dept.name}</option>
             ))}
           </select>
@@ -572,14 +602,9 @@ export const TasksModule: React.FC = () => {
             className="px-3 py-2 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-primary-100 focus:border-primary-500 outline-none transition-all bg-white min-w-[140px]"
           >
             <option value="">كل الحالات</option>
-            <option value="new">جديدة</option>
-            <option value="pending">بانتظار البدء</option>
-            <option value="in_progress">قيد التنفيذ</option>
-            <option value="completed">مكتملة</option>
-            <option value="delayed">متعثرة</option>
-            <option value="postponed">مؤجلة</option>
-            <option value="cancelled">ملغاة</option>
-            <option value="closed_non_final">مغلق غير نهائي</option>
+            {taskStatuses.map(status => (
+              <option key={status.id} value={status.id}>{status.label}</option>
+            ))}
           </select>
 
           <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-2 py-1">
@@ -682,18 +707,12 @@ export const TasksModule: React.FC = () => {
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden h-full flex flex-col">
               {renderTable()}
               <div className="p-4 bg-slate-50/50 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 shrink-0">
-                <div>عرض 1 إلى 4 من 124 مهمة</div>
-                <div className="flex space-x-reverse space-x-1">
-                  <button className="px-3 py-1 border border-slate-200 rounded hover:bg-white disabled:opacity-50" disabled>السابق</button>
-                  <button className="px-3 py-1 bg-white border border-slate-200 rounded font-bold text-primary-600 shadow-sm">1</button>
-                  <button className="px-3 py-1 border border-slate-200 rounded hover:bg-white">2</button>
-                  <button className="px-3 py-1 border border-slate-200 rounded hover:bg-white">3</button>
-                  <button className="px-3 py-1 border border-slate-200 rounded hover:bg-white">التالي</button>
-                </div>
+                <div>عرض {filteredTasks.length} من {tasks.length} مهمة</div>
+                <div className="text-slate-400">المصدر: PostgreSQL — أحدث 200 مهمة وفق نطاق صلاحيتك</div>
               </div>
             </div>
           ) : (
-            <TaskBoard tasks={filteredTasks} onTaskClick={(task) => setSelectedTask(task)} />
+            <TaskBoard tasks={filteredTasks} onTaskClick={(task) => setSelectedTaskId(task.id)} />
           )}
         </div>
       </div>
@@ -771,10 +790,10 @@ export const TasksModule: React.FC = () => {
             {(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks], index) => {
               const deptStats = {
                 total: deptTasks.length,
-                completed: deptTasks.filter(t => t.status === 'completed').length,
-                inProgress: deptTasks.filter(t => t.status === 'in_progress').length,
-                delayed: deptTasks.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length,
-                todo: deptTasks.filter(t => t.status === 'new').length,
+                completed: deptTasks.filter(isCompletedTask).length,
+                inProgress: deptTasks.filter(t => inProgressStatusIds.has(t.status)).length,
+                delayed: deptTasks.filter(isDelayedTask).length,
+                todo: deptTasks.filter(t => todoStatusIds.has(t.status)).length,
               };
 
               return (
@@ -966,9 +985,9 @@ export const TasksModule: React.FC = () => {
                         <tbody>
                           {(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks]) => {
                             const stats = {
-                              completed: deptTasks.filter(t => t.status === 'completed').length,
-                              delayed: deptTasks.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length,
-                              inProgress: deptTasks.filter(t => t.status === 'in_progress').length,
+                              completed: deptTasks.filter(isCompletedTask).length,
+                              delayed: deptTasks.filter(isDelayedTask).length,
+                              inProgress: deptTasks.filter(t => inProgressStatusIds.has(t.status)).length,
                               total: deptTasks.length
                             };
                             const completionRate = stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0;
@@ -992,13 +1011,13 @@ export const TasksModule: React.FC = () => {
                           })}
                           <tr className="bg-slate-900 text-white font-black">
                             <td className="p-2.5 border-l border-slate-700">الإجمالي العام</td>
-                            <td className="p-2.5 border-l border-slate-700 text-center">{(Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'completed').length, 0)}</td>
-                            <td className="p-2.5 border-l border-slate-700 text-center text-red-400">{(Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length, 0)}</td>
-                            <td className="p-2.5 border-l border-slate-700 text-center">{(Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'in_progress').length, 0)}</td>
+                            <td className="p-2.5 border-l border-slate-700 text-center">{(Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(isCompletedTask).length, 0)}</td>
+                            <td className="p-2.5 border-l border-slate-700 text-center text-red-400">{(Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(isDelayedTask).length, 0)}</td>
+                            <td className="p-2.5 border-l border-slate-700 text-center">{(Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => inProgressStatusIds.has(t.status)).length, 0)}</td>
                             <td className="p-2.5 border-l border-slate-700 text-center bg-slate-800">
                               {(() => {
                                 const totalTasks = (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.length, 0);
-                                const totalCompleted = (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'completed').length, 0);
+                                const totalCompleted = (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(isCompletedTask).length, 0);
                                 return totalTasks > 0 ? Math.round((totalCompleted / totalTasks) * 100) : 0;
                               })()}%
                             </td>
@@ -1022,13 +1041,7 @@ export const TasksModule: React.FC = () => {
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
                           <Pie
-                            data={[
-                              { name: 'مكتملة', value: (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'completed').length, 0), color: '#10b981' },
-                              { name: 'متعثرة', value: (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length, 0), color: '#ef4444' },
-                              { name: 'قيد التنفيذ', value: (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'in_progress').length, 0), color: '#3b82f6' },
-                              { name: 'مؤجلة', value: (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'postponed').length, 0), color: '#f59e0b' },
-                              { name: 'ملغية', value: (Object.values(tasksByDepartment) as Task[][]).reduce((acc, dt) => acc + dt.filter(t => t.status === 'cancelled').length, 0), color: '#94a3b8' },
-                            ].filter(d => d.value > 0)}
+                            data={statusDistribution}
                             cx="50%"
                             cy="50%"
                             innerRadius={45}
@@ -1036,9 +1049,7 @@ export const TasksModule: React.FC = () => {
                             paddingAngle={5}
                             dataKey="value"
                           >
-                            {[
-                              { color: '#10b981' }, { color: '#ef4444' }, { color: '#3b82f6' }, { color: '#f59e0b' }, { color: '#94a3b8' }
-                            ].map((entry, index) => (
+                            {statusDistribution.map((entry, index) => (
                               <Cell key={`cell-${index}`} fill={entry.color} />
                             ))}
                           </Pie>
@@ -1075,7 +1086,7 @@ export const TasksModule: React.FC = () => {
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           data={(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks]) => {
-                            const completedTasks = deptTasks.filter(t => t.status === 'completed' && t.startDate && t.actualCompletionDate);
+                            const completedTasks = deptTasks.filter(t => isCompletedTask(t) && t.startDate && t.actualCompletionDate);
                             if (completedTasks.length === 0) return { name: deptName, avgDays: 0 };
                             
                             const totalDays = completedTasks.reduce((acc, t) => {
@@ -1130,7 +1141,7 @@ export const TasksModule: React.FC = () => {
                         <BarChart
                           data={(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks]) => {
                             const total = deptTasks.length;
-                            const delayed = deptTasks.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length;
+                            const delayed = deptTasks.filter(isDelayedTask).length;
                             return {
                               name: deptName,
                               percentage: total > 0 ? Math.round((delayed / total) * 100) : 0
@@ -1152,8 +1163,8 @@ export const TasksModule: React.FC = () => {
                       <ResponsiveContainer width="100%" height="100%">
                         <RadarChart cx="50%" cy="50%" outerRadius="60%" data={(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks]) => {
                           const total = deptTasks.length;
-                          const completed = deptTasks.filter(t => t.status === 'completed').length;
-                          const delayed = deptTasks.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length;
+                          const completed = deptTasks.filter(isCompletedTask).length;
+                          const delayed = deptTasks.filter(isDelayedTask).length;
                           const highPriority = deptTasks.filter(t => t.priority === 'critical' || t.priority === 'high').length;
                           
                           return {
@@ -1180,25 +1191,22 @@ export const TasksModule: React.FC = () => {
                       <h3 className="text-[10px] font-bold text-slate-800 mb-2 text-center">تحليل توزيع حالات المهام حسب الإدارة</h3>
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
-                          data={(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks]) => ({
-                            name: deptName,
-                            'المكتملة': deptTasks.filter(t => t.status === 'completed').length,
-                            'المتعثرة': deptTasks.filter(t => t.status === 'delayed' || getDateStatus(t.dueDate, t.status) === 'overdue').length,
-                            'قيد التنفيذ': deptTasks.filter(t => t.status === 'in_progress').length,
-                            'مؤجلة': deptTasks.filter(t => t.status === 'postponed').length,
-                            'ملغية': deptTasks.filter(t => t.status === 'cancelled').length,
-                          }))}
+                          data={(Object.entries(tasksByDepartment) as [string, Task[]][]).map(([deptName, deptTasks]) => {
+                            const row: Record<string, string | number> = { name: deptName };
+                            for (const status of taskStatuses) {
+                              row[status.id] = deptTasks.filter(t => t.status === status.id).length;
+                            }
+                            return row;
+                          })}
                         >
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                           <XAxis dataKey="name" tick={{ fontSize: 8 }} angle={-10} textAnchor="end" />
                           <YAxis tick={{ fontSize: 8 }} />
                           <Tooltip />
                           <Legend wrapperStyle={{ fontSize: '8px' }} />
-                          <Bar dataKey="المكتملة" fill="#10b981" stackId="a" />
-                          <Bar dataKey="المتعثرة" fill="#ef4444" stackId="a" />
-                          <Bar dataKey="قيد التنفيذ" fill="#3b82f6" stackId="a" />
-                          <Bar dataKey="مؤجلة" fill="#f59e0b" stackId="a" />
-                          <Bar dataKey="ملغية" fill="#94a3b8" stackId="a" />
+                          {taskStatuses.map(status => (
+                            <Bar key={status.id} dataKey={status.id} name={status.label} fill={status.color} stackId="a" />
+                          ))}
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -1238,7 +1246,7 @@ export const TasksModule: React.FC = () => {
       {selectedTask && (
         <TaskSlideOver 
           task={selectedTask} 
-          onClose={() => setSelectedTask(null)} 
+          onClose={() => setSelectedTaskId(null)} 
           onUpdate={handleUpdateTask} 
           onEdit={() => setEditingTask(selectedTask)}
           onDelete={() => handleDeleteTask(selectedTask.id)}

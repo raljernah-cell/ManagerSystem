@@ -17,10 +17,6 @@ import {
   Clock, 
   AlertTriangle,
   TrendingUp,
-  Inbox,
-  Send,
-  Archive,
-  Download,
   Printer
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
@@ -37,22 +33,22 @@ export const CorrespondenceDashboard: React.FC<CorrespondenceDashboardProps> = (
 
   const stats = {
     total: correspondence.length,
-    new: correspondence.filter(c => c.statusId === 'new').length,
-    signed: correspondence.filter(c => c.statusId === 'signed').length,
-    archived: correspondence.filter(c => c.statusId === 'archived').length,
-    urgent: correspondence.filter(c => c.priorityId === 'high' || c.priorityId === 'urgent').length
+    registered: correspondence.filter(c => c.statusCode === 'registered').length,
+    replied: correspondence.filter(c => c.statusCode === 'replied').length,
+    archived: correspondence.filter(c => c.statusCode === 'archived').length,
+    urgent: correspondence.filter(c => c.priorityCode === 'urgent' || c.priorityCode === 'very_urgent').length
   };
 
   const statusData = [
-    { name: 'جديد', value: stats.new, color: '#3b82f6' },
-    { name: 'معتمد', value: stats.signed, color: '#0f172a' },
-    { name: 'مؤرشف', value: stats.archived, color: '#94a3b8' }
+    { name: 'مسجلة', value: stats.registered, color: '#3b82f6' },
+    { name: 'تم الرد', value: stats.replied, color: '#0f172a' },
+    { name: 'مؤرشفة', value: stats.archived, color: '#94a3b8' }
   ];
 
   const priorityData = [
-    { name: 'عاجل جداً', value: correspondence.filter(c => c.priorityId === 'urgent').length },
-    { name: 'عاجل', value: correspondence.filter(c => c.priorityId === 'high').length },
-    { name: 'عادي', value: correspondence.filter(c => c.priorityId === 'normal').length }
+    { name: 'عاجل جداً', value: correspondence.filter(c => c.priorityCode === 'very_urgent').length },
+    { name: 'عاجل', value: correspondence.filter(c => c.priorityCode === 'urgent').length },
+    { name: 'عادي', value: correspondence.filter(c => c.priorityCode === 'normal').length }
   ];
 
   const exportDashboardPDF = async () => {
@@ -120,8 +116,8 @@ export const CorrespondenceDashboard: React.FC<CorrespondenceDashboardProps> = (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {[
             { label: 'إجمالي المراسلات', value: stats.total, icon: <FileText />, color: 'bg-slate-900', text: 'text-white' },
-            { label: 'بانتظار الاعتماد', value: stats.new, icon: <Clock />, color: 'bg-white', text: 'text-blue-600' },
-            { label: 'معتمدة وموقعة', value: stats.signed, icon: <CheckCircle2 />, color: 'bg-white', text: 'text-green-600' },
+            { label: 'بانتظار الاعتماد', value: stats.registered, icon: <Clock />, color: 'bg-white', text: 'text-blue-600' },
+            { label: 'تم الرد عليها', value: stats.replied, icon: <CheckCircle2 />, color: 'bg-white', text: 'text-green-600' },
             { label: 'عاجلة جداً', value: stats.urgent, icon: <AlertTriangle />, color: 'bg-white', text: 'text-red-600' }
           ].map((stat, idx) => (
             <div key={idx} className={`${stat.color} p-6 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between group hover:scale-[1.02] transition-transform`}>

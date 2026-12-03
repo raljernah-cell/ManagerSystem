@@ -1,8 +1,13 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Every module now reads and writes through the PostgreSQL API, which
+    // enforces authentication, RBAC, data scope and an append-only audit log.
+    // The browser is not a trusted writer: no client read or write is allowed.
+    // Screens not yet migrated (settings, archive, quality, command center)
+    // will keep failing until they are — that is the point of this rule.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

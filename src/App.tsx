@@ -22,10 +22,18 @@ import { LoginPage } from './components/auth/LoginPage';
 import { ShieldAlert } from 'lucide-react';
 
 const AppContent = () => {
-  const { isAuthenticated, hasPermission } = useAuth();
+  const { isAuthenticated, hasPermission, isRestoring } = useAuth();
   const [currentModule, setCurrentModule] = useState<ModuleId>('command_center');
   const currentModuleInfo = MODULES.find(m => m.id === currentModule);
   const { isAnnouncementEnabled, announcementText } = useSettings();
+
+  if (isRestoring) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-slate-300 text-sm font-bold">
+        جاري التحقق من الجلسة...
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return <LoginPage />;

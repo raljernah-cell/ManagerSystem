@@ -45,8 +45,16 @@ export const priorityLabels: Record<string, string> = {
   critical: 'حرجة',
 };
 
-export const getDateStatus = (dueDate: string, status: string): 'overdue' | 'due_soon' | 'normal' => {
-  if (status === 'completed' || status === 'cancelled' || status === 'closed_non_final') return 'normal';
+/**
+ * `closedStatusIds` is the set of statuses that must never be "overdue"
+ * (completed/closed), derived from the reference lists by the caller.
+ */
+export const getDateStatus = (
+  dueDate: string,
+  status: string,
+  closedStatusIds: readonly string[] = [],
+): 'overdue' | 'due_soon' | 'normal' => {
+  if (closedStatusIds.includes(status)) return 'normal';
   
   const today = new Date();
   today.setHours(0, 0, 0, 0);

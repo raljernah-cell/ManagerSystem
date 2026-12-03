@@ -1,12 +1,32 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { Settings, User, Bell, Link2, Shield, Save, Check, X, Network, Plus, Trash2, Pencil, CheckSquare, ArrowRight, Users, Mail, Calendar, ShieldAlert, Activity, History } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { RegistryBuilder } from './RegistryBuilder';
 import { currentUser } from '../data';
-import { compressImage } from '../utils/imageCompressor';
+import { brandingLogoUrl, saveLogo, uploadFile } from '../api/storage';
 import { UsersManagementTab } from './settings/UsersManagementTab';
 import { RolesManagementTab } from './settings/RolesManagementTab';
 import { AuditLogsManagementTab } from './settings/AuditLogsManagementTab';
+import {
+  TASK_DOMAINS,
+  TaskLookupItem,
+  createTaskLookup,
+  deleteTaskLookup,
+  loadTaskLookupItems,
+  lookupRows,
+  phaseLabel,
+  phaseOf,
+  refreshTaskLookups,
+  statusPhaseOptions,
+  updateTaskLookup,
+} from '../api/taskLookups';
+import { TaskPriority, TaskStatus, TaskType } from '../types';
+
+/** An unknown stored phase cannot be shown in the select; fall back to the first one so a save repairs it. */
+const phaseValue = (phase: string | undefined): string => {
+  const phases = statusPhaseOptions();
+  return phases.some((entry) => entry.value === phase) ? (phase as string) : phases[0].value;
+};
 
 export const SystemSettingsModule: React.FC = () => {
   const [activeTab, setActiveTab] = useState('general');
@@ -46,12 +66,6 @@ export const SystemSettingsModule: React.FC = () => {
     setEmployeeSignatures: globalSetEmployeeSignatures,
     taskSignatures: globalTaskSignatures,
     setTaskSignatures: globalSetTaskSignatures,
-    taskStatuses: globalTaskStatuses,
-    setTaskStatuses: globalSetTaskStatuses,
-    taskTypes: globalTaskTypes,
-    setTaskTypes: globalSetTaskTypes,
-    taskPriorities: globalTaskPriorities,
-    setTaskPriorities: globalSetTaskPriorities,
     employeeStatuses: globalEmployeeStatuses,
     setEmployeeStatuses: globalSetEmployeeStatuses,
     employeeRoles: globalEmployeeRoles,
@@ -94,25 +108,82 @@ export const SystemSettingsModule: React.FC = () => {
   const [newTaskSignatureName, setNewTaskSignatureName] = useState('');
   const [newTaskSignatureRole, setNewTaskSignatureRole] = useState('');
   
-  // Tasks Management State
-  const [taskStatuses, setTaskStatuses] = useState(globalTaskStatuses);
+  // Served by `GET /reference/lookups`; the API owns the vocabulary, so the
+  // select never offers a phase the write guard would reject.
+  const statusPhases = statusPhaseOptions();
+
+  // Tasks Management State — these three lists live in `lookup_items` and are
+  // edited through /lookups, so changes reach the task screens immediately.
+  const [taskStatuses, setTaskStatuses] = useState<TaskStatus[]>([]);
   const [newStatusLabel, setNewStatusLabel] = useState('');
   const [newStatusColor, setNewStatusColor] = useState('#64748b');
+  const [newStatusPhase, setNewStatusPhase] = useState<string>(statusPhases[0].value);
   const [editingStatusId, setEditingStatusId] = useState<string | null>(null);
   const [editingStatusLabel, setEditingStatusLabel] = useState('');
   const [editingStatusColor, setEditingStatusColor] = useState('#64748b');
+  const [editingStatusPhase, setEditingStatusPhase] = useState<string>(statusPhases[0].value);
 
-  const [taskTypes, setTaskTypes] = useState(globalTaskTypes);
+  const [taskTypes, setTaskTypes] = useState<TaskType[]>([]);
   const [newTypeLabel, setNewTypeLabel] = useState('');
   const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
   const [editingTypeLabel, setEditingTypeLabel] = useState('');
 
-  const [taskPriorities, setTaskPriorities] = useState(globalTaskPriorities);
+  const [taskPriorities, setTaskPriorities] = useState<TaskPriority[]>([]);
   const [newPriorityLabel, setNewPriorityLabel] = useState('');
   const [newPriorityColor, setNewPriorityColor] = useState('#3b82f6');
   const [editingPriorityId, setEditingPriorityId] = useState<string | null>(null);
   const [editingPriorityLabel, setEditingPriorityLabel] = useState('');
   const [editingPriorityColor, setEditingPriorityColor] = useState('#3b82f6');
+
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+
+  const applyLookupRows = (items: TaskLookupItem[]) => {
+    setTaskStatuses(
+      lookupRows(items, TASK_DOMAINS.status).map((status) => ({
+        id: status.id,
+        label: status.label,
+        color: status.color ?? '#64748b',
+        phase: phaseOf(status),
+      })),
+    );
+    setTaskTypes(lookupRows(items, TASK_DOMAINS.type).map((type) => ({ id: type.id, label: type.label })));
+    setTaskPriorities(
+      lookupRows(items, TASK_DOMAINS.priority).map((priority) => ({
+        id: priority.id,
+        label: priority.label,
+        color: priority.color ?? '#64748b',
+      })),
+    );
+  };
+
+  useEffect(() => {
+    let active = true;
+    loadTaskLookupItems()
+      .then((items) => {
+        if (active) applyLookupRows(items);
+      })
+      .catch((error) => {
+        if (active) setLookupError(error instanceof Error ? error.message : 'تعذر تحميل القوائم المرجعية');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  /** Each edit is saved to /lookups, then every task screen is refreshed. */
+  const runLookup = async (action: () => Promise<unknown>) => {
+    setLookupBusy(true);
+    setLookupError(null);
+    try {
+      await action();
+      applyLookupRows(await refreshTaskLookups());
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : 'تعذر حفظ التغيير في القوائم المرجعية');
+    } finally {
+      setLookupBusy(false);
+    }
+  };
 
   const [employeeStatuses, setEmployeeStatuses] = useState(globalEmployeeStatuses);
   const [newEmployeeStatusLabel, setNewEmployeeStatusLabel] = useState('');
@@ -254,20 +325,35 @@ export const SystemSettingsModule: React.FC = () => {
     setViewMode('detail');
   };
 
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+
+  /** The bytes go to `FileObject`; the settings row only keeps `logoFileId`. */
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const compressedLogo = await compressImage(file, 400, 400, 0.7);
-      setLogo(compressedLogo);
+    if (!file) return;
+    setLogoBusy(true);
+    setLogoError(null);
+    try {
+      const uploaded = await uploadFile(file);
+      await saveLogo(uploaded.id);
+      setLogo(brandingLogoUrl(Date.now()));
+    } catch (error) {
+      setLogoError(error instanceof Error ? error.message : 'تعذر رفع الشعار');
+    } finally {
+      setLogoBusy(false);
     }
   };
 
   const handleRemoveLogo = (e: React.MouseEvent) => {
     e.preventDefault();
-    setLogo(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    setLogoError(null);
+    void saveLogo(null)
+      .then(() => setLogo(null))
+      .catch((error) => setLogoError(error instanceof Error ? error.message : 'تعذر حذف الشعار'))
+      .finally(() => {
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      });
   };
 
   const handleSave = () => {
@@ -289,9 +375,6 @@ export const SystemSettingsModule: React.FC = () => {
     globalSetEntityTypes(entityTypes);
     globalSetEmployeeSignatures(employeeSignatures);
     globalSetTaskSignatures(taskSignatures);
-    globalSetTaskStatuses(taskStatuses);
-    globalSetTaskTypes(taskTypes);
-    globalSetTaskPriorities(taskPriorities);
     globalSetEmployeeStatuses(employeeStatuses);
     globalSetEmployeeRoles(employeeRoles);
     globalSetRoleCriteria(roleCriteria);
@@ -589,7 +672,7 @@ export const SystemSettingsModule: React.FC = () => {
                           </svg>
                         </div>
                         <p className="text-sm font-bold text-slate-700 mb-1">انقر لرفع الشعار أو اسحب الملف هنا</p>
-                        <p className="text-xs text-slate-500 mb-4">يدعم صيغ PNG, JPG بحد أقصى 2MB</p>
+                        <p className="text-xs text-slate-500 mb-4">يدعم صيغ PNG, JPG بحد أقصى 10MB</p>
                       </>
                     )}
                     <input 
@@ -605,6 +688,8 @@ export const SystemSettingsModule: React.FC = () => {
                         اختيار ملف
                       </label>
                     )}
+                    {logoBusy && <p className="mt-3 text-xs font-bold text-primary-600">جارٍ رفع الشعار…</p>}
+                    {logoError && <p className="mt-3 text-xs font-bold text-red-600">{logoError}</p>}
                   </div>
                 </div>
                 
@@ -1155,6 +1240,12 @@ export const SystemSettingsModule: React.FC = () => {
 
                 <div className="pt-6 border-t border-slate-100">
                   <h4 className="font-bold text-slate-700 text-sm mb-4">تخصيص حالات المهام</h4>
+
+                  {lookupError && (
+                    <div className="mb-3 text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {lookupError}
+                    </div>
+                  )}
                   
                   <div className="space-y-4">
                     <div className="flex flex-wrap gap-2">
@@ -1165,6 +1256,16 @@ export const SystemSettingsModule: React.FC = () => {
                         value={newStatusLabel}
                         onChange={(e) => setNewStatusLabel(e.target.value)}
                       />
+                      <select
+                        className="border border-slate-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-primary-500 bg-white min-w-[120px]"
+                        value={newStatusPhase}
+                        onChange={(e) => setNewStatusPhase(e.target.value)}
+                        title="الطور الذي تُحتسب به الحالة في مؤشرات المهام"
+                      >
+                        {statusPhases.map((phase) => (
+                          <option key={phase.value} value={phase.value}>{phase.label}</option>
+                        ))}
+                      </select>
                       <input 
                         type="color" 
                         className="w-10 h-10 rounded border border-slate-200 cursor-pointer p-1"
@@ -1172,12 +1273,19 @@ export const SystemSettingsModule: React.FC = () => {
                         onChange={(e) => setNewStatusColor(e.target.value)}
                       />
                       <button 
-                        onClick={() => {
-                          if (newStatusLabel.trim()) {
-                            setTaskStatuses([...taskStatuses, { id: Date.now().toString(), label: newStatusLabel, color: newStatusColor }]);
-                            setNewStatusLabel('');
-                          }
-                        }}
+                        disabled={lookupBusy}
+                        onClick={() => void runLookup(async () => {
+                          const label = newStatusLabel.trim();
+                          if (!label) return;
+                          await createTaskLookup({
+                            domain: TASK_DOMAINS.status,
+                            label,
+                            color: newStatusColor,
+                            sortOrder: taskStatuses.length,
+                            phase: newStatusPhase,
+                          });
+                          setNewStatusLabel('');
+                        })}
                         className="bg-primary-600 text-white px-4 py-2 rounded-lg hover:bg-primary-700 transition-colors flex items-center gap-2 font-bold text-sm"
                       >
                         <Plus className="w-4 h-4" />
@@ -1189,40 +1297,62 @@ export const SystemSettingsModule: React.FC = () => {
                       {taskStatuses.map((status) => (
                         <div key={status.id} className="bg-white border border-slate-200 p-3 rounded-xl flex items-center justify-between group">
                           {editingStatusId === status.id ? (
-                            <div className="flex items-center gap-2 w-full">
+                            <div className="flex flex-col gap-2 w-full">
                               <input 
                                 type="text" 
-                                className="flex-1 border border-slate-200 rounded px-2 py-1 text-xs outline-none focus:border-primary-500"
+                                className="w-full border border-slate-200 rounded px-2 py-1 text-xs outline-none focus:border-primary-500"
                                 value={editingStatusLabel}
                                 onChange={(e) => setEditingStatusLabel(e.target.value)}
                               />
-                              <input 
-                                type="color" 
-                                className="w-6 h-6 rounded border border-slate-200 cursor-pointer p-0.5"
-                                value={editingStatusColor}
-                                onChange={(e) => setEditingStatusColor(e.target.value)}
-                              />
-                              <button 
-                                onClick={() => {
-                                  setTaskStatuses(taskStatuses.map(s => s.id === status.id ? { ...s, label: editingStatusLabel, color: editingStatusColor } : s));
-                                  setEditingStatusId(null);
-                                }}
-                                className="text-green-600 hover:text-green-700 p-1"
-                              >
-                                <Check className="w-4 h-4" />
-                              </button>
-                              <button 
-                                onClick={() => setEditingStatusId(null)}
-                                className="text-slate-400 hover:text-slate-600 p-1"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
+                              <div className="flex items-center gap-2">
+                                <select
+                                  className="flex-1 min-w-0 border border-slate-200 rounded px-1.5 py-1 text-[11px] outline-none focus:border-primary-500 bg-white"
+                                  value={editingStatusPhase}
+                                  onChange={(e) => setEditingStatusPhase(e.target.value)}
+                                >
+                                  {statusPhases.map((phase) => (
+                                    <option key={phase.value} value={phase.value}>{phase.label}</option>
+                                  ))}
+                                </select>
+                                <input 
+                                  type="color" 
+                                  className="w-6 h-6 shrink-0 rounded border border-slate-200 cursor-pointer p-0.5"
+                                  value={editingStatusColor}
+                                  onChange={(e) => setEditingStatusColor(e.target.value)}
+                                />
+                                <button 
+                                  onClick={() => void runLookup(async () => {
+                                    const label = editingStatusLabel.trim();
+                                    if (!label) return;
+                                    await updateTaskLookup(status.id, {
+                                      label,
+                                      color: editingStatusColor,
+                                      phase: editingStatusPhase,
+                                    });
+                                    setEditingStatusId(null);
+                                  })}
+                                  className="text-green-600 hover:text-green-700 p-1 shrink-0"
+                                >
+                                  <Check className="w-4 h-4" />
+                                </button>
+                                <button 
+                                  onClick={() => setEditingStatusId(null)}
+                                  className="text-slate-400 hover:text-slate-600 p-1 shrink-0"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
                           ) : (
                             <>
-                              <div className="flex items-center gap-3">
-                                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: status.color }}></div>
-                                <span className="text-xs font-bold text-slate-700">{status.label}</span>
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-3 h-3 shrink-0 rounded-full" style={{ backgroundColor: status.color }}></div>
+                                <div className="flex flex-col min-w-0">
+                                  <span className="text-xs font-bold text-slate-700 truncate">{status.label}</span>
+                                  <span className={`text-[10px] ${status.phase ? 'text-slate-400' : 'text-amber-600'}`}>
+                                    {phaseLabel(status.phase) ?? 'بلا طور — لا تُحتسب في المؤشرات'}
+                                  </span>
+                                </div>
                               </div>
                               <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <button 
@@ -1230,13 +1360,15 @@ export const SystemSettingsModule: React.FC = () => {
                                     setEditingStatusId(status.id);
                                     setEditingStatusLabel(status.label);
                                     setEditingStatusColor(status.color);
+                                    setEditingStatusPhase(phaseValue(status.phase));
                                   }}
                                   className="text-slate-400 hover:text-primary-600 p-1"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
                                 <button 
-                                  onClick={() => setTaskStatuses(taskStatuses.filter(s => s.id !== status.id))}
+                                  disabled={lookupBusy}
+                                  onClick={() => void runLookup(() => deleteTaskLookup(status.id))}
                                   className="text-slate-400 hover:text-red-600 p-1"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1263,12 +1395,17 @@ export const SystemSettingsModule: React.FC = () => {
                         onChange={(e) => setNewTypeLabel(e.target.value)}
                       />
                       <button 
-                        onClick={() => {
-                          if (newTypeLabel.trim()) {
-                            setTaskTypes([...taskTypes, { id: Date.now().toString(), label: newTypeLabel }]);
-                            setNewTypeLabel('');
-                          }
-                        }}
+                        disabled={lookupBusy}
+                        onClick={() => void runLookup(async () => {
+                          const label = newTypeLabel.trim();
+                          if (!label) return;
+                          await createTaskLookup({
+                            domain: TASK_DOMAINS.type,
+                            label,
+                            sortOrder: taskTypes.length,
+                          });
+                          setNewTypeLabel('');
+                        })}
                         className="bg-primary-600 text-white px-4 py-2 rounded-lg hover:bg-primary-700 transition-colors flex items-center gap-2 font-bold text-sm"
                       >
                         <Plus className="w-4 h-4" />
@@ -1288,10 +1425,12 @@ export const SystemSettingsModule: React.FC = () => {
                                 onChange={(e) => setEditingTypeLabel(e.target.value)}
                               />
                               <button 
-                                onClick={() => {
-                                  setTaskTypes(taskTypes.map(t => t.id === type.id ? { ...t, label: editingTypeLabel } : t));
+                                onClick={() => void runLookup(async () => {
+                                  const label = editingTypeLabel.trim();
+                                  if (!label) return;
+                                  await updateTaskLookup(type.id, { label });
                                   setEditingTypeId(null);
-                                }}
+                                })}
                                 className="text-green-600 hover:text-green-700 p-1"
                               >
                                 <Check className="w-4 h-4" />
@@ -1317,7 +1456,8 @@ export const SystemSettingsModule: React.FC = () => {
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
                                 <button 
-                                  onClick={() => setTaskTypes(taskTypes.filter(t => t.id !== type.id))}
+                                  disabled={lookupBusy}
+                                  onClick={() => void runLookup(() => deleteTaskLookup(type.id))}
                                   className="text-slate-400 hover:text-red-600 p-1"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1350,12 +1490,18 @@ export const SystemSettingsModule: React.FC = () => {
                         onChange={(e) => setNewPriorityColor(e.target.value)}
                       />
                       <button 
-                        onClick={() => {
-                          if (newPriorityLabel.trim()) {
-                            setTaskPriorities([...taskPriorities, { id: Date.now().toString(), label: newPriorityLabel, color: newPriorityColor }]);
-                            setNewPriorityLabel('');
-                          }
-                        }}
+                        disabled={lookupBusy}
+                        onClick={() => void runLookup(async () => {
+                          const label = newPriorityLabel.trim();
+                          if (!label) return;
+                          await createTaskLookup({
+                            domain: TASK_DOMAINS.priority,
+                            label,
+                            color: newPriorityColor,
+                            sortOrder: taskPriorities.length,
+                          });
+                          setNewPriorityLabel('');
+                        })}
                         className="bg-primary-600 text-white px-4 py-2 rounded-lg hover:bg-primary-700 transition-colors flex items-center gap-2 font-bold text-sm"
                       >
                         <Plus className="w-4 h-4" />
@@ -1381,10 +1527,12 @@ export const SystemSettingsModule: React.FC = () => {
                                 onChange={(e) => setEditingPriorityColor(e.target.value)}
                               />
                               <button 
-                                onClick={() => {
-                                  setTaskPriorities(taskPriorities.map(p => p.id === priority.id ? { ...p, label: editingPriorityLabel, color: editingPriorityColor } : p));
+                                onClick={() => void runLookup(async () => {
+                                  const label = editingPriorityLabel.trim();
+                                  if (!label) return;
+                                  await updateTaskLookup(priority.id, { label, color: editingPriorityColor });
                                   setEditingPriorityId(null);
-                                }}
+                                })}
                                 className="text-green-600 hover:text-green-700 p-1"
                               >
                                 <Check className="w-4 h-4" />
@@ -1414,7 +1562,8 @@ export const SystemSettingsModule: React.FC = () => {
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
                                 <button 
-                                  onClick={() => setTaskPriorities(taskPriorities.filter(p => p.id !== priority.id))}
+                                  disabled={lookupBusy}
+                                  onClick={() => void runLookup(() => deleteTaskLookup(priority.id))}
                                   className="text-slate-400 hover:text-red-600 p-1"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />

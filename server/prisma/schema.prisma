@@ -1,0 +1,862 @@
+// SHIFA ERP / HIMS — PostgreSQL schema (ARCHITECTURAL DECISION HIMS-DB-001)
+// Target: PostgreSQL 16+, Prisma 5. Every entity keeps `legacyId` so a
+// Firestore migration can be replayed idempotently.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DataScope {
+  all
+  branch
+  department
+  section
+  own
+}
+
+enum UserStatus {
+  active
+  inactive
+  locked
+}
+
+enum EmployeeStatus {
+  active
+  on_leave
+  inactive
+}
+
+enum Priority {
+  low
+  medium
+  high
+  critical
+}
+
+enum RiskLevel {
+  low
+  medium
+  high
+  critical
+}
+
+enum TreatmentStatus {
+  pending
+  in_progress
+  completed
+  delayed
+}
+
+enum QualityPlanStatus {
+  pending
+  in_progress
+  completed
+}
+
+enum ArchiveType {
+  meeting
+  report
+  correspondence
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  EXPORT
+  LOGIN
+  LOGOUT
+  SECURITY
+}
+
+enum AuditSeverity {
+  info
+  warning
+  critical
+}
+
+enum AuditStatus {
+  success
+  failed
+}
+
+enum FieldAccess {
+  hidden
+  read_only
+  write
+}
+
+// ---------------------------------------------------------------------------
+// Organization, settings, lookups, files
+// ---------------------------------------------------------------------------
+
+model SystemSettings {
+  id                   Int     @id @default(1)
+  facilityName         String  @db.VarChar(200)
+  facilityNameEn       String? @db.VarChar(200)
+  affiliatedEntity     String? @db.VarChar(200)
+  countryName          String? @db.VarChar(100)
+  primaryColor         String? @db.VarChar(32)
+  secondaryColor       String? @db.VarChar(32)
+  language             String  @default("ar") @db.VarChar(8)
+  isAnnouncementOn     Boolean @default(false)
+  announcementText     String?
+  logoFileId           String? @db.Uuid
+  logoFile             FileObject? @relation("SettingsLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
+  reportHrManagerName  String? @db.VarChar(200)
+  reportExecDirector   String? @db.VarChar(200)
+  updatedAt            DateTime @updatedAt
+}
+
+model LookupItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  legacyId     String? @unique @db.VarChar(128)
+  domain       String  @db.VarChar(64)
+  code         String  @db.VarChar(64)
+  label        String  @db.VarChar(200)
+  description  String?
+  color        String? @db.VarChar(32)
+  icon         String? @db.VarChar(64)
+  level        Int?
+  sortOrder    Int     @default(0)
+  isActive     Boolean @default(true)
+  metadata     Json?
+
+  entityTypes        OrgEntity[]  @relation("OrgEntityType")
+  taskTypes          Task[]       @relation("TaskType")
+  taskStatuses       Task[]       @relation("TaskStatus")
+  corrTypes          Correspondence[] @relation("CorrType")
+  corrPriorities     Correspondence[] @relation("CorrPriority")
+  corrStatuses       Correspondence[] @relation("CorrStatus")
+  corrConfidentiality Correspondence[] @relation("CorrConfidentiality")
+  riskCategories     Risk[]       @relation("RiskCategory")
+  riskStatuses       Risk[]       @relation("RiskStatus")
+  riskStrategies     Risk[]       @relation("RiskStrategy")
+  planStrategies     RiskTreatmentPlan[] @relation("PlanStrategy")
+  registryCategories QualityRegistry[] @relation("RegistryCategory")
+  meetingTypes       Meeting[]    @relation("MeetingType")
+
+  @@unique([domain, code])
+  @@index([domain, isActive, sortOrder])
+}
+
+model MeetingRoom {
+  id       String  @id @default(uuid()) @db.Uuid
+  legacyId String? @unique @db.VarChar(128)
+  name     String  @db.VarChar(150)
+  capacity Int?
+  location String? @db.VarChar(200)
+  isActive Boolean @default(true)
+
+  meetings Meeting[]
+}
+
+model FileObject {
+  id               String   @id @default(uuid()) @db.Uuid
+  storageBucket    String   @db.VarChar(128)
+  storageKey       String   @unique @db.VarChar(512)
+  originalName     String   @db.VarChar(255)
+  mimeType         String   @db.VarChar(128)
+  sizeBytes        BigInt
+  sha256           String   @db.Char(64)
+  uploadedByUserId String?  @db.Uuid
+  uploadedBy       User?    @relation("FileUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  isConfidential   Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  avatars       User[]            @relation("FileAvatar")
+  employeePhotos Employee[]       @relation("FileEmployeePhoto")
+  employeeDocs  EmployeeDocument[] @relation("FileEmployeeDoc")
+  signatures    Correspondence[]  @relation("FileSignature")
+  archivePdfs   ArchiveItem[]     @relation("FileArchivePdf")
+  attachments   EntityAttachment[] @relation("FileAttachment")
+  settingsLogos SystemSettings[]  @relation("SettingsLogo")
+
+  @@index([sha256])
+}
+
+model OrgEntity {
+  id               String   @id @default(uuid()) @db.Uuid
+  legacyId         String?  @unique @db.VarChar(128)
+  name             String   @db.VarChar(200)
+  entityTypeId     String?  @db.Uuid
+  entityType       LookupItem? @relation("OrgEntityType", fields: [entityTypeId], references: [id], onDelete: SetNull)
+  parentId         String?  @db.Uuid
+  parent           OrgEntity?  @relation("OrgTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children         OrgEntity[] @relation("OrgTree")
+  branchId         String?  @db.Uuid
+  branch           OrgEntity?  @relation("OrgBranch", fields: [branchId], references: [id], onDelete: SetNull)
+  branchChildren   OrgEntity[] @relation("OrgBranch")
+  managerEmployeeId String? @db.Uuid
+  manager          Employee? @relation("OrgManager", fields: [managerEmployeeId], references: [id], onDelete: SetNull)
+  managerPhone     String?  @db.VarChar(32)
+  extensionNumber  String?  @db.VarChar(32)
+  headcountTarget  Int      @default(0)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  employees        Employee[]             @relation("EmployeePrimaryOrg")
+  memberships      EmployeeOrgMembership[]
+  users            User[]                 @relation("UserPrimaryOrg")
+  permissionTargets RolePermissionTarget[] @relation("PermissionTargetOrg")
+  tasks            Task[]                 @relation("TaskOrg")
+  subTasks         SubTask[]              @relation("SubTaskOrg")
+  sentCorrespondence     Correspondence[] @relation("CorrSenderOrg")
+  receivedCorrespondence Correspondence[] @relation("CorrReceiverOrg")
+  correspondenceDistributions CorrespondenceDistribution[] @relation("CorrDistOrg")
+  meetings         Meeting[]              @relation("MeetingOrg")
+  meetingAttendees MeetingAttendee[]      @relation("AttendeeOrg")
+  meetingActions   MeetingActionItem[]    @relation("ActionOrg")
+  risks            Risk[]                 @relation("RiskOrg")
+  registries       QualityRegistry[]      @relation("RegistryOwnerOrg")
+  qualityRecords   QualityRecord[]        @relation("QualityRecordOrg")
+  qualityPlans     QualityActionPlan[]    @relation("QualityPlanOrg")
+  archiveItems     ArchiveItem[]          @relation("ArchiveOrg")
+
+  @@index([parentId])
+  @@index([branchId])
+}
+
+// ---------------------------------------------------------------------------
+// Identity, RBAC, sessions
+// ---------------------------------------------------------------------------
+
+model Role {
+  id            String   @id @default(uuid()) @db.Uuid
+  legacyId      String?  @unique @db.VarChar(128)
+  code          String   @unique @db.VarChar(64)
+  name          String   @db.VarChar(150)
+  description   String?
+  isSystemAdmin Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  users       User[]
+  permissions RoleModulePermission[]
+}
+
+model RoleModulePermission {
+  id              String    @id @default(uuid()) @db.Uuid
+  roleId          String    @db.Uuid
+  role            Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  moduleId        String    @db.VarChar(64)
+  canView         Boolean   @default(false)
+  canCreate       Boolean   @default(false)
+  canEdit         Boolean   @default(false)
+  canDelete       Boolean   @default(false)
+  canApprove      Boolean   @default(false)
+  canExport       Boolean   @default(false)
+  canViewConf     Boolean   @default(false)
+  canAssign       Boolean   @default(false)
+  canReopen       Boolean   @default(false)
+  canViewAuditLog Boolean   @default(false)
+  dataScope       DataScope @default(department)
+
+  targets    RolePermissionTarget[]
+  fieldRules RoleFieldPermission[]
+
+  @@unique([roleId, moduleId])
+  @@index([roleId])
+}
+
+model RolePermissionTarget {
+  id             String              @id @default(uuid()) @db.Uuid
+  permissionId   String              @db.Uuid
+  permission     RoleModulePermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  orgEntityId    String              @db.Uuid
+  orgEntity      OrgEntity           @relation("PermissionTargetOrg", fields: [orgEntityId], references: [id], onDelete: Cascade)
+
+  @@unique([permissionId, orgEntityId])
+}
+
+model RoleFieldPermission {
+  id           String   @id @default(uuid()) @db.Uuid
+  permissionId String   @db.Uuid
+  permission   RoleModulePermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  fieldKey     String   @db.VarChar(128)
+  accessLevel  FieldAccess
+
+  @@unique([permissionId, fieldKey])
+}
+
+model User {
+  id                String     @id @default(uuid()) @db.Uuid
+  legacyId          String?    @unique @db.VarChar(128)
+  username          String     @unique @db.VarChar(80)
+  email             String     @unique @db.VarChar(255)
+  passwordHash      String
+  mustResetPassword Boolean    @default(false)
+  fullName          String     @db.VarChar(200)
+  jobTitle          String?    @db.VarChar(150)
+  phone             String?    @db.VarChar(32)
+  employeeId        String?    @unique @db.Uuid
+  employee          Employee?  @relation("UserEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  roleId            String     @db.Uuid
+  role              Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  primaryOrgId      String?    @db.Uuid
+  primaryOrg        OrgEntity? @relation("UserPrimaryOrg", fields: [primaryOrgId], references: [id], onDelete: SetNull)
+  avatarFileId      String?    @db.Uuid
+  avatarFile        FileObject? @relation("FileAvatar", fields: [avatarFileId], references: [id], onDelete: SetNull)
+  status            UserStatus @default(active)
+  failedLoginCount  Int        @default(0)
+  lockedUntil       DateTime?
+  lastLoginAt       DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  sessions      UserSession[]
+  tasksCreated  Task[]              @relation("TaskCreator")
+  corrCreated   Correspondence[]    @relation("CorrCreator")
+  directives    CorrespondenceDirective[] @relation("DirectiveAuthor")
+  comments      TaskComment[]       @relation("CommentAuthor")
+  assessments   EmployeeAssessment[] @relation("AssessmentAuthor")
+  qualityRecords QualityRecord[]    @relation("QualityRecordCreator")
+  archiveItems  ArchiveItem[]       @relation("ArchiveArchiver")
+  notifications Notification[]
+  auditLogs     AuditLog[]          @relation("AuditActor")
+  uploadedFiles FileObject[]        @relation("FileUploader")
+
+  @@index([roleId])
+  @@index([status])
+}
+
+model UserSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String    @unique @db.Char(64)
+  ipAddress        String?   @db.VarChar(64)
+  userAgent        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Employees
+// ---------------------------------------------------------------------------
+
+model Employee {
+  id          String         @id @default(uuid()) @db.Uuid
+  legacyId    String?        @unique @db.VarChar(128)
+  employeeCode String?       @unique @db.VarChar(64)
+  fullName    String         @db.VarChar(200)
+  jobTitle    String         @db.VarChar(150)
+  roleLabel   String?        @db.VarChar(150)
+  orgEntityId String         @db.Uuid
+  orgEntity   OrgEntity      @relation("EmployeePrimaryOrg", fields: [orgEntityId], references: [id], onDelete: Restrict)
+  email       String?        @unique @db.VarChar(255)
+  phone       String?        @db.VarChar(32)
+  address     String?
+  photoFileId String?        @db.Uuid
+  photoFile   FileObject?    @relation("FileEmployeePhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  status      EmployeeStatus @default(active)
+  deletedAt   DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  user         User?                   @relation("UserEmployee")
+  managerOf    OrgEntity[]             @relation("OrgManager")
+  memberships  EmployeeOrgMembership[]
+  documents    EmployeeDocument[]
+  assessments  EmployeeAssessment[]
+  tasks        Task[]                  @relation("TaskAssignee")
+  subTasks     SubTask[]               @relation("SubTaskAssignee")
+  sentCorr     Correspondence[]        @relation("CorrSender")
+  receivedCorr Correspondence[]        @relation("CorrReceiver")
+  organizedMeetings Meeting[]          @relation("MeetingOrganizer")
+  attendances  MeetingAttendee[]       @relation("AttendeeEmployee")
+  actionsAssigned MeetingActionItem[]  @relation("ActionAssignee")
+  actionsFollowUp MeetingActionItem[]  @relation("ActionFollowUp")
+  risksOwned   Risk[]                  @relation("RiskOwner")
+  planOwned    RiskTreatmentPlan[]     @relation("PlanOwner")
+  qualityPlans QualityActionPlan[]     @relation("QualityPlanAssignee")
+
+  @@index([orgEntityId, status])
+  @@index([fullName])
+}
+
+model EmployeeOrgMembership {
+  employeeId  String   @db.Uuid
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  orgEntityId String   @db.Uuid
+  orgEntity   OrgEntity @relation(fields: [orgEntityId], references: [id], onDelete: Cascade)
+  isPrimary   Boolean  @default(false)
+
+  @@id([employeeId, orgEntityId])
+  @@index([orgEntityId])
+}
+
+model EmployeeDocument {
+  id           String   @id @default(uuid()) @db.Uuid
+  legacyId     String?  @unique @db.VarChar(128)
+  employeeId   String   @db.Uuid
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  fileId       String   @db.Uuid
+  file         FileObject @relation("FileEmployeeDoc", fields: [fileId], references: [id], onDelete: Restrict)
+  documentName String   @db.VarChar(255)
+  documentType String?  @db.VarChar(64)
+  issuedDate   DateTime? @db.Date
+  createdAt    DateTime @default(now())
+}
+
+model EmployeeAssessment {
+  id               String   @id @default(uuid()) @db.Uuid
+  legacyId         String?  @unique @db.VarChar(128)
+  employeeId       String   @db.Uuid
+  employee         Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  assessedByUserId String?  @db.Uuid
+  assessedBy       User?    @relation("AssessmentAuthor", fields: [assessedByUserId], references: [id], onDelete: SetNull)
+  assessmentDate   DateTime @db.Date
+  score            Decimal  @db.Decimal(5, 2)
+  grade            String   @db.VarChar(32)
+  criteria         Json
+  comments         String?
+  createdAt        DateTime @default(now())
+
+  @@index([employeeId, assessmentDate])
+}
+
+// ---------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------
+
+model Task {
+  id              String    @id @default(uuid()) @db.Uuid
+  legacyId        String?   @unique @db.VarChar(128)
+  title           String    @db.VarChar(300)
+  description     String?
+  taskTypeId      String?   @db.Uuid
+  taskType        LookupItem? @relation("TaskType", fields: [taskTypeId], references: [id], onDelete: SetNull)
+  priority        Priority  @default(medium)
+  statusId        String    @db.Uuid
+  status          LookupItem @relation("TaskStatus", fields: [statusId], references: [id], onDelete: Restrict)
+  assigneeEmployeeId String? @db.Uuid
+  assignee        Employee? @relation("TaskAssignee", fields: [assigneeEmployeeId], references: [id], onDelete: SetNull)
+  orgEntityId     String    @db.Uuid
+  orgEntity       OrgEntity @relation("TaskOrg", fields: [orgEntityId], references: [id], onDelete: Restrict)
+  createdByUserId String?   @db.Uuid
+  createdBy       User?     @relation("TaskCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  startDate       DateTime? @db.Date
+  dueDate         DateTime  @db.Date
+  actualCompletionDate DateTime? @db.Date
+  progress        Int       @default(0)
+  version         Int       @default(1)
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  subTasks  SubTask[]
+  comments  TaskComment[]
+  sourceActions MeetingActionItem[] @relation("ActionTask")
+
+  @@index([orgEntityId, statusId, dueDate])
+  @@index([orgEntityId, deletedAt])
+  @@index([assigneeEmployeeId])
+}
+
+model SubTask {
+  id                 String   @id @default(uuid()) @db.Uuid
+  taskId             String   @db.Uuid
+  task               Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  title              String   @db.VarChar(300)
+  isCompleted        Boolean  @default(false)
+  assigneeEmployeeId String?  @db.Uuid
+  assignee           Employee? @relation("SubTaskAssignee", fields: [assigneeEmployeeId], references: [id], onDelete: SetNull)
+  orgEntityId        String?  @db.Uuid
+  orgEntity          OrgEntity? @relation("SubTaskOrg", fields: [orgEntityId], references: [id], onDelete: SetNull)
+  sortOrder          Int      @default(0)
+}
+
+model TaskComment {
+  id           String   @id @default(uuid()) @db.Uuid
+  taskId       String   @db.Uuid
+  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorUserId String   @db.Uuid
+  author       User     @relation("CommentAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  body         String
+  createdAt    DateTime @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+model EntityAttachment {
+  id         String   @id @default(uuid()) @db.Uuid
+  entityType String   @db.VarChar(32)
+  entityId   String   @db.Uuid
+  fileId     String   @db.Uuid
+  file       FileObject @relation("FileAttachment", fields: [fileId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+// ---------------------------------------------------------------------------
+// Correspondence
+// ---------------------------------------------------------------------------
+
+model Correspondence {
+  id                    String   @id @default(uuid()) @db.Uuid
+  legacyId              String?  @unique @db.VarChar(128)
+  serialNumber          String   @unique @db.VarChar(64)
+  referenceNumber       String?  @db.VarChar(64)
+  title                 String   @db.VarChar(300)
+  content               String
+  senderEmployeeId      String?  @db.Uuid
+  sender                Employee? @relation("CorrSender", fields: [senderEmployeeId], references: [id], onDelete: SetNull)
+  senderOrgId           String   @db.Uuid
+  senderOrg             OrgEntity @relation("CorrSenderOrg", fields: [senderOrgId], references: [id], onDelete: Restrict)
+  receiverEmployeeId    String?  @db.Uuid
+  receiver              Employee? @relation("CorrReceiver", fields: [receiverEmployeeId], references: [id], onDelete: SetNull)
+  receiverOrgId         String   @db.Uuid
+  receiverOrg           OrgEntity @relation("CorrReceiverOrg", fields: [receiverOrgId], references: [id], onDelete: Restrict)
+  parentCorrespondenceId String? @db.Uuid
+  parent                Correspondence? @relation("CorrThread", fields: [parentCorrespondenceId], references: [id], onDelete: SetNull)
+  replies               Correspondence[] @relation("CorrThread")
+  typeId                String   @db.Uuid
+  type                  LookupItem @relation("CorrType", fields: [typeId], references: [id], onDelete: Restrict)
+  priorityId            String   @db.Uuid
+  priority              LookupItem @relation("CorrPriority", fields: [priorityId], references: [id], onDelete: Restrict)
+  statusId              String   @db.Uuid
+  status                LookupItem @relation("CorrStatus", fields: [statusId], references: [id], onDelete: Restrict)
+  confidentialityId     String?  @db.Uuid
+  confidentiality       LookupItem? @relation("CorrConfidentiality", fields: [confidentialityId], references: [id], onDelete: SetNull)
+  templateId            String?  @db.VarChar(32)
+  correspondenceDate    DateTime @db.Date
+  dueDate               DateTime? @db.Date
+  qrCode                String?
+  signatureFileId       String?  @db.Uuid
+  signatureFile         FileObject? @relation("FileSignature", fields: [signatureFileId], references: [id], onDelete: SetNull)
+  tags                  String[]
+  isStarred             Boolean  @default(false)
+  version               Int      @default(1)
+  deletedAt             DateTime?
+  createdByUserId       String?  @db.Uuid
+  createdBy             User?    @relation("CorrCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  distributions CorrespondenceDistribution[]
+  directives    CorrespondenceDirective[]
+
+  @@index([senderOrgId, statusId, correspondenceDate])
+  @@index([receiverOrgId, statusId, correspondenceDate])
+  @@index([receiverOrgId, deletedAt])
+}
+
+model CorrespondenceDistribution {
+  correspondenceId String   @db.Uuid
+  correspondence   Correspondence @relation(fields: [correspondenceId], references: [id], onDelete: Cascade)
+  orgEntityId      String   @db.Uuid
+  orgEntity        OrgEntity @relation("CorrDistOrg", fields: [orgEntityId], references: [id], onDelete: Cascade)
+
+  @@id([correspondenceId, orgEntityId])
+}
+
+model CorrespondenceDirective {
+  id              String   @id @default(uuid()) @db.Uuid
+  correspondenceId String  @db.Uuid
+  correspondence  Correspondence @relation(fields: [correspondenceId], references: [id], onDelete: Cascade)
+  authorUserId    String   @db.Uuid
+  author          User     @relation("DirectiveAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  directiveText   String
+  createdAt       DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Meetings
+// ---------------------------------------------------------------------------
+
+model Meeting {
+  id                String   @id @default(uuid()) @db.Uuid
+  legacyId          String?  @unique @db.VarChar(128)
+  title             String   @db.VarChar(300)
+  typeId            String   @db.Uuid
+  type              LookupItem? @relation("MeetingType", fields: [typeId], references: [id], onDelete: Restrict)
+  status            String   @default("scheduled") @db.VarChar(24)
+  roomId            String   @db.Uuid
+  room              MeetingRoom @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  meetingDate       DateTime @db.Date
+  startTime         String   @db.VarChar(5)
+  endTime           String   @db.VarChar(5)
+  organizerEmployeeId String? @db.Uuid
+  organizer         Employee? @relation("MeetingOrganizer", fields: [organizerEmployeeId], references: [id], onDelete: SetNull)
+  orgEntityId       String?  @db.Uuid
+  orgEntity         OrgEntity? @relation("MeetingOrg", fields: [orgEntityId], references: [id], onDelete: SetNull)
+  parentMeetingId   String?  @db.Uuid
+  parent            Meeting? @relation("MeetingChain", fields: [parentMeetingId], references: [id], onDelete: SetNull)
+  children          Meeting[] @relation("MeetingChain")
+  minutes           String?
+  version           Int      @default(1)
+  deletedAt         DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  attendees   MeetingAttendee[]
+  agendaItems MeetingAgendaItem[]
+  actionItems MeetingActionItem[]
+
+  @@index([roomId, meetingDate, startTime])
+  @@index([orgEntityId, meetingDate])
+}
+
+model MeetingAttendee {
+  id            String   @id @default(uuid()) @db.Uuid
+  meetingId     String   @db.Uuid
+  meeting       Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  employeeId    String?  @db.Uuid
+  employee      Employee? @relation("AttendeeEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  attendeeName  String   @db.VarChar(200)
+  roleLabel     String?  @db.VarChar(150)
+  orgEntityId   String?  @db.Uuid
+  orgEntity     OrgEntity? @relation("AttendeeOrg", fields: [orgEntityId], references: [id], onDelete: SetNull)
+  isPresent     Boolean  @default(false)
+  isRequired    Boolean  @default(true)
+  approvedAt    DateTime?
+}
+
+model MeetingAgendaItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  meetingId       String   @db.Uuid
+  meeting         Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  title           String   @db.VarChar(300)
+  durationMinutes Int?
+  presenterName   String?  @db.VarChar(200)
+  sortOrder       Int      @default(0)
+}
+
+model MeetingActionItem {
+  id                    String    @id @default(uuid()) @db.Uuid
+  legacyId              String?   @unique @db.VarChar(128)
+  meetingId             String    @db.Uuid
+  meeting               Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  taskTitle             String    @db.VarChar(300)
+  assigneeEmployeeId    String?   @db.Uuid
+  assignee              Employee? @relation("ActionAssignee", fields: [assigneeEmployeeId], references: [id], onDelete: SetNull)
+  executingOrgEntityId  String?   @db.Uuid
+  executingOrg          OrgEntity? @relation("ActionOrg", fields: [executingOrgEntityId], references: [id], onDelete: SetNull)
+  followUpEmployeeId    String?   @db.Uuid
+  followUp              Employee? @relation("ActionFollowUp", fields: [followUpEmployeeId], references: [id], onDelete: SetNull)
+  dueDate               DateTime  @db.Date
+  actualCompletionDate  DateTime? @db.Date
+  status                String    @default("pending") @db.VarChar(64)
+  priority              String?   @db.VarChar(32)
+  progress              Int       @default(0)
+  taskId                String?   @db.Uuid
+  task                  Task?     @relation("ActionTask", fields: [taskId], references: [id], onDelete: SetNull)
+  createdAt             DateTime  @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Risks
+// ---------------------------------------------------------------------------
+
+model Risk {
+  id                   String    @id @default(uuid()) @db.Uuid
+  legacyId             String?   @unique @db.VarChar(128)
+  title                String    @db.VarChar(300)
+  description          String
+  categoryId           String    @db.Uuid
+  category             LookupItem @relation("RiskCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  statusId             String    @db.Uuid
+  status               LookupItem @relation("RiskStatus", fields: [statusId], references: [id], onDelete: Restrict)
+  orgEntityId          String    @db.Uuid
+  orgEntity            OrgEntity @relation("RiskOrg", fields: [orgEntityId], references: [id], onDelete: Restrict)
+  ownerEmployeeId      String?   @db.Uuid
+  owner                Employee? @relation("RiskOwner", fields: [ownerEmployeeId], references: [id], onDelete: SetNull)
+  rootCause            String?
+  linkedAsset          String?   @db.VarChar(255)
+  inherentProbability  Int
+  inherentImpact       Int
+  inherentLevel        RiskLevel
+  residualProbability  Int
+  residualImpact       Int
+  residualLevel        RiskLevel
+  treatmentStrategyId  String?   @db.Uuid
+  treatmentStrategy    LookupItem? @relation("RiskStrategy", fields: [treatmentStrategyId], references: [id], onDelete: SetNull)
+  mitigation           String?
+  dueDate              DateTime? @db.Date
+  kri                  String?
+  notes                String?
+  version              Int       @default(1)
+  deletedAt            DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  treatmentPlans RiskTreatmentPlan[]
+
+  @@index([orgEntityId, statusId])
+  @@index([orgEntityId, deletedAt])
+}
+
+model RiskTreatmentPlan {
+  id                   String    @id @default(uuid()) @db.Uuid
+  riskId               String    @db.Uuid
+  risk                 Risk      @relation(fields: [riskId], references: [id], onDelete: Cascade)
+  strategyId           String    @db.Uuid
+  strategy             LookupItem @relation("PlanStrategy", fields: [strategyId], references: [id], onDelete: Restrict)
+  description          String
+  ownerEmployeeId      String?   @db.Uuid
+  owner                Employee? @relation("PlanOwner", fields: [ownerEmployeeId], references: [id], onDelete: SetNull)
+  startDate            DateTime? @db.Date
+  endDate              DateTime? @db.Date
+  resources            String?
+  completionPercentage Int       @default(0)
+  status               TreatmentStatus @default(pending)
+}
+
+// ---------------------------------------------------------------------------
+// Quality
+// ---------------------------------------------------------------------------
+
+model QualityRegistry {
+  id                String   @id @default(uuid()) @db.Uuid
+  legacyId          String?  @unique @db.VarChar(128)
+  name              String   @db.VarChar(200)
+  iconName          String?  @db.VarChar(64)
+  includePatientInfo Boolean @default(false)
+  kpiName           String   @db.VarChar(255)
+  targetValue       String   @db.VarChar(64)
+  categoryId        String?  @db.Uuid
+  category          LookupItem? @relation("RegistryCategory", fields: [categoryId], references: [id], onDelete: SetNull)
+  ownerOrgEntityId  String?  @db.Uuid
+  ownerOrg          OrgEntity? @relation("RegistryOwnerOrg", fields: [ownerOrgEntityId], references: [id], onDelete: SetNull)
+  numeratorLabel    String?
+  denominatorLabel  String?
+  factor            String?  @db.VarChar(32)
+  bestDirection     String   @default("higher") @db.VarChar(16)
+  createdAt         DateTime @default(now())
+
+  fields  QualityRegistryField[]
+  records QualityRecord[]
+  plans   QualityActionPlan[]
+
+  @@index([ownerOrgEntityId])
+}
+
+model QualityRegistryField {
+  id         String   @id @default(uuid()) @db.Uuid
+  registryId String   @db.Uuid
+  registry   QualityRegistry @relation(fields: [registryId], references: [id], onDelete: Cascade)
+  fieldKey   String   @db.VarChar(64)
+  label      String   @db.VarChar(200)
+  fieldType  String   @db.VarChar(24)
+  optionsCsv String?
+  isRequired Boolean  @default(false)
+  sortOrder  Int      @default(0)
+
+  @@unique([registryId, fieldKey])
+}
+
+model QualityRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  legacyId       String?  @unique @db.VarChar(128)
+  registryId     String   @db.Uuid
+  registry       QualityRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  orgEntityId    String   @db.Uuid
+  orgEntity      OrgEntity @relation("QualityRecordOrg", fields: [orgEntityId], references: [id], onDelete: Restrict)
+  patientName    String?  @db.VarChar(200)
+  mrn            String?  @db.VarChar(64)
+  gender         String?  @db.VarChar(16)
+  age            String?  @db.VarChar(16)
+  ageUnit        String?  @db.VarChar(16)
+  diagnosis      String?
+  fieldValues    Json
+  createdByUserId String? @db.Uuid
+  createdBy      User?    @relation("QualityRecordCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt      DateTime @default(now())
+
+  @@index([registryId, createdAt])
+  @@index([orgEntityId, createdAt])
+}
+
+model QualityActionPlan {
+  id                 String   @id @default(uuid()) @db.Uuid
+  legacyId           String?  @unique @db.VarChar(128)
+  registryId         String   @db.Uuid
+  registry           QualityRegistry @relation(fields: [registryId], references: [id], onDelete: Cascade)
+  orgEntityId        String   @db.Uuid
+  orgEntity          OrgEntity @relation("QualityPlanOrg", fields: [orgEntityId], references: [id], onDelete: Restrict)
+  identifiedGap      String
+  actionSteps        String
+  assignedEmployeeId String?  @db.Uuid
+  assignedEmployee   Employee? @relation("QualityPlanAssignee", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  dueDate            DateTime @db.Date
+  status             QualityPlanStatus @default(pending)
+  createdAt          DateTime @default(now())
+
+  @@index([registryId, status])
+}
+
+// ---------------------------------------------------------------------------
+// Archive, audit, notifications
+// ---------------------------------------------------------------------------
+
+model ArchiveItem {
+  id               String      @id @default(uuid()) @db.Uuid
+  legacyId         String?     @unique @db.VarChar(128)
+  title            String      @db.VarChar(300)
+  itemType         ArchiveType
+  sourceEntityId   String?     @db.Uuid
+  orgEntityId      String?     @db.Uuid
+  orgEntity        OrgEntity?  @relation("ArchiveOrg", fields: [orgEntityId], references: [id], onDelete: SetNull)
+  itemDate         DateTime    @db.Date
+  archivedAt       DateTime    @default(now())
+  archivedByUserId String?     @db.Uuid
+  archivedBy       User?       @relation("ArchiveArchiver", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  snapshot         Json
+  pdfFileId        String?     @db.Uuid
+  pdfFile          FileObject? @relation("FileArchivePdf", fields: [pdfFileId], references: [id], onDelete: SetNull)
+
+  @@index([itemType, itemDate])
+  @@index([orgEntityId, archivedAt])
+}
+
+model AuditLog {
+  id           String        @id @default(uuid()) @db.Uuid
+  occurredAt   DateTime      @default(now())
+  actorUserId  String?       @db.Uuid
+  actor        User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorName    String?       @db.VarChar(200)
+  actorRole    String?       @db.VarChar(150)
+  orgEntityId  String?       @db.Uuid
+  module       String        @db.VarChar(64)
+  action       AuditAction
+  entityType   String        @db.VarChar(64)
+  entityId     String        @db.VarChar(128)
+  entityName   String?       @db.VarChar(300)
+  description  String?
+  ipAddress    String?       @db.VarChar(64)
+  deviceInfo   String?
+  severity     AuditSeverity @default(info)
+  status       AuditStatus   @default(success)
+  changes      Json?
+
+  @@index([occurredAt(sort: Desc)])
+  @@index([module, action])
+  @@index([actorUserId])
+}
+
+model Notification {
+  id              String    @id @default(uuid()) @db.Uuid
+  recipientUserId String    @db.Uuid
+  recipient       User      @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+  title           String    @db.VarChar(255)
+  body            String?
+  module          String?   @db.VarChar(64)
+  entityId        String?   @db.Uuid
+  isRead          Boolean   @default(false)
+  readAt          DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([recipientUserId, isRead, createdAt(sort: Desc)])
+}

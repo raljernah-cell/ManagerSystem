@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { X, Save, AlertCircle, ShieldAlert, Loader2 } from 'lucide-react';
-import { Risk, RiskCategory, RiskStatus, RiskTreatmentStrategy, OrgEntity } from '../types';
-import { useSettings } from '../context/SettingsContext';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
+import { Risk } from '../types';
+import { useOrgEntities } from '../api/reference';
+import { useRiskLookups } from '../api/risks';
 
 interface RiskFormProps {
   onClose: () => void;
-  onSave: (risk: Risk) => void;
+  onSave: (risk: Risk) => Promise<void>;
 }
 
 const getRiskLevel = (probability: number, impact: number): 'low' | 'medium' | 'high' | 'critical' => {
@@ -18,12 +18,15 @@ const getRiskLevel = (probability: number, impact: number): 'low' | 'medium' | '
 };
 
 export const RiskForm: React.FC<RiskFormProps> = ({ onClose, onSave }) => {
-  const { riskCategories, riskStatuses, riskTreatmentStrategies } = useSettings();
-  const { data: departments } = useFirestoreCollection<OrgEntity>('departments');
+  const {
+    categories: riskCategories,
+    statuses: riskStatuses,
+    strategies: riskTreatmentStrategies,
+  } = useRiskLookups();
+  const { departments } = useOrgEntities();
   const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState<Partial<Risk>>({
-    id: `RSK-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`,
     title: '',
     description: '',
     categoryId: riskCategories[0]?.id || '',
@@ -33,13 +36,23 @@ export const RiskForm: React.FC<RiskFormProps> = ({ onClose, onSave }) => {
     inherentLevel: 'low',
     treatmentStrategyId: riskTreatmentStrategies[0]?.id || '',
     mitigation: '',
-    actionOwner: '',
-    dueDate: new Date().toISOString().split('T')[0],
+    orgEntityId: '',
+    dueDate: new Date().toLocaleDateString('en-CA'),
     residualProbability: 1,
     residualImpact: 1,
     residualLevel: 'low',
     kri: ''
   });
+
+  // Lookups arrive after the first render; adopt their defaults.
+  useEffect(() => {
+    setFormData(prev => ({
+      ...prev,
+      categoryId: prev.categoryId || riskCategories[0]?.id || '',
+      statusId: prev.statusId || riskStatuses[0]?.id || '',
+      treatmentStrategyId: prev.treatmentStrategyId || riskTreatmentStrategies[0]?.id || '',
+    }));
+  }, [riskCategories, riskStatuses, riskTreatmentStrategies]);
 
   // Auto-calculate levels when probability or impact changes
   useEffect(() => {
@@ -56,11 +69,15 @@ export const RiskForm: React.FC<RiskFormProps> = ({ onClose, onSave }) => {
       alert('يرجى كتابة عنوان الخطر ووصفه التفصيلي.');
       return;
     }
+    if (!formData.orgEntityId) {
+      alert('يرجى اختيار الجهة المسؤولة عن الخطر.');
+      return;
+    }
     setIsSaving(true);
     try {
       await onSave(formData as Risk);
     } catch (err) {
-      console.error(err);
+      alert(err instanceof Error ? err.message : 'تعذر حفظ الخطر.');
     } finally {
       setIsSaving(false);
     }
@@ -91,7 +108,7 @@ export const RiskForm: React.FC<RiskFormProps> = ({ onClose, onSave }) => {
             </div>
             <div>
               <h2 className="text-lg font-black">تسجيل خطر جديد</h2>
-              <p className="text-[10px] text-slate-300 font-mono">{formData.id}</p>
+              <p className="text-[10px] text-slate-300 font-mono">مسودة جديدة</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-full transition-colors text-white/60">
@@ -147,16 +164,6 @@ export const RiskForm: React.FC<RiskFormProps> = ({ onClose, onSave }) => {
                     <option key={org.id} value={org.name}>{org.name}</option>
                   ))}
                 </select>
-              </div>
-              <div className="space-y-2">
-                <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider">تاريخ الإنشاء</label>
-                <input 
-                  type="date" 
-                  required
-                  value={formData.creationDate || new Date().toISOString().split('T')[0]}
-                  onChange={(e) => setFormData({...formData, creationDate: e.target.value})}
-                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl outline-none focus:border-primary-500 font-bold text-slate-700 text-sm"
-                />
               </div>
               <div className="space-y-2">
                 <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider">تصنيف الخطر</label>
@@ -299,13 +306,13 @@ export const RiskForm: React.FC<RiskFormProps> = ({ onClose, onSave }) => {
                 <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider">الجهة / المالك المسؤول</label>
                 <select 
                   required
-                  value={formData.actionOwner}
-                  onChange={(e) => setFormData({...formData, actionOwner: e.target.value})}
+                  value={formData.orgEntityId || ''}
+                  onChange={(e) => setFormData({...formData, orgEntityId: e.target.value})}
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl outline-none focus:border-primary-500 font-bold text-slate-700 text-sm"
                 >
                   <option value="">-- اختر الجهة المسؤولة --</option>
                   {departments.map(org => (
-                    <option key={org.id} value={org.name}>{org.name}</option>
+                    <option key={org.id} value={org.id}>{org.name}</option>
                   ))}
                 </select>
               </div>

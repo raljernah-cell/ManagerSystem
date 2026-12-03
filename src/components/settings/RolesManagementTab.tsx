@@ -33,7 +33,6 @@ import {
   Square
 } from 'lucide-react';
 import { useAuth, AppRole, ALL_MODULE_IDS, ModulePermission, DataScope } from '../../context/AuthContext';
-import { useAuditLog } from '../../context/AuditLogContext';
 
 // Sectors for categorizing all 33 system modules and settings cards
 const MODULE_SECTORS = [
@@ -89,7 +88,6 @@ const MODULE_SECTORS = [
 
 export const RolesManagementTab: React.FC = () => {
   const { roles, addRole, updateRole, deleteRole, currentUser } = useAuth();
-  const { logAction } = useAuditLog();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<AppRole | null>(null);
@@ -342,55 +340,12 @@ export const RolesManagementTab: React.FC = () => {
         description: roleDescription.trim(),
         permissions
       });
-
-      await logAction({
-        userId: currentUser?.id || 'usr-current',
-        userName: currentUser?.name || 'مدير النظام',
-        userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-        userRole: currentUser?.roleName || 'مدير النظام',
-        department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-        module: 'الأدوار والصلاحيات',
-        action: 'UPDATE',
-        entityType: 'دور وظيفي',
-        entityId: editingRole.id,
-        entityName: roleName.trim(),
-        description: `تحديث مصفوفة الصلاحيات والتراخيص لدور [${roleName.trim()}] عبر شاشة مصفوفة الصلاحيات التفصيلية.`,
-        ipAddress: '192.168.1.104',
-        deviceInfo: 'Web Console Client',
-        severity: 'warning',
-        status: 'success',
-        changes: [
-          { field: 'permissions', fieldLabel: 'مصفوفة الصلاحيات', oldValue: 'الصلاحيات السابقة', newValue: 'تم تحديث مصفوفة الأمان والموافقات' }
-        ]
-      });
     } else {
       const newRoleId = `role-${Date.now()}`;
       await addRole({
         name: roleName.trim(),
         description: roleDescription.trim(),
         permissions
-      });
-
-      await logAction({
-        userId: currentUser?.id || 'usr-current',
-        userName: currentUser?.name || 'مدير النظام',
-        userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-        userRole: currentUser?.roleName || 'مدير النظام',
-        department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-        module: 'الأدوار والصلاحيات',
-        action: 'CREATE',
-        entityType: 'دور وظيفي جديد',
-        entityId: newRoleId,
-        entityName: roleName.trim(),
-        description: `إنشاء دور وظيفي جديد باسم [${roleName.trim()}] وتحديد مصفوفة تراخيص الوصول لكافة موديولات النظام.`,
-        ipAddress: '192.168.1.104',
-        deviceInfo: 'Web Console Client',
-        severity: 'info',
-        status: 'success',
-        changes: [
-          { field: 'name', fieldLabel: 'اسم الدور', oldValue: 'غير موجود', newValue: roleName.trim() },
-          { field: 'description', fieldLabel: 'الوصف', oldValue: 'غير موجود', newValue: roleDescription.trim() }
-        ]
       });
     }
 
@@ -405,27 +360,6 @@ export const RolesManagementTab: React.FC = () => {
     if (confirm(`هل أنت تأكد من حذف الدور "${r.name}"؟`)) {
       try {
         await deleteRole(r.id);
-
-        await logAction({
-          userId: currentUser?.id || 'usr-current',
-          userName: currentUser?.name || 'مدير النظام',
-          userEmail: currentUser?.email || 'admin@hospital.gov.sa',
-          userRole: currentUser?.roleName || 'مدير النظام',
-          department: currentUser?.department || 'إدارة تكنولوجيا المعلومات',
-          module: 'الأدوار والصلاحيات',
-          action: 'DELETE',
-          entityType: 'دور وظيفي',
-          entityId: r.id,
-          entityName: r.name,
-          description: `حذف الدور الوظيفي [${r.name}] وإسقاط صلاحيات الموظفين المعينين عليه.`,
-          ipAddress: '192.168.1.104',
-          deviceInfo: 'Web Console Client',
-          severity: 'critical',
-          status: 'success',
-          changes: [
-            { field: 'role', fieldLabel: 'الدور الوظيفي', oldValue: r.name, newValue: 'تم الحذف النهائى' }
-          ]
-        });
       } catch (err: any) {
         alert(err.message || 'فشل حذف الدور.');
       }

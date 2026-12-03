@@ -3,6 +3,7 @@ import { X, Printer, Download, User, Calendar, AlertTriangle, CheckCircle2, File
 import { motion } from 'motion/react';
 import { Task } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
+import { useTaskLookups } from '../../api/taskLookups';
 import jsPDF from 'jspdf';
 import * as htmlToImage from 'html-to-image';
 
@@ -18,10 +19,9 @@ export const TaskReportModal: React.FC<TaskReportModalProps> = ({ task, onClose 
     affiliatedEntity, affiliatedEntityEn,
     facilityName, facilityNameEn,
     departmentName, departmentNameEn,
-    logo,
-    taskPriorities,
-    taskStatuses
+    logo
   } = useSettings();
+  const { taskPriorities, taskStatuses } = useTaskLookups();
   
   const reportRef = useRef<HTMLDivElement>(null);
 
@@ -79,7 +79,7 @@ export const TaskReportModal: React.FC<TaskReportModalProps> = ({ task, onClose 
         }
       }
 
-      pdf.save(`task_report_${task.id}.pdf`);
+      pdf.save(`task_report_${task.reference ?? task.id}.pdf`);
     } catch (error) {
       console.error('Error generating PDF:', error);
       alert('حدث خطأ أثناء تصدير الملف');
@@ -144,7 +144,7 @@ export const TaskReportModal: React.FC<TaskReportModalProps> = ({ task, onClose 
             </button>
           </div>
           <div className="flex items-center gap-3">
-            <div className="text-sm font-bold text-slate-800">تقرير المهمة: {task.id}</div>
+            <div className="text-sm font-bold text-slate-800">تقرير المهمة: {task.reference ?? task.id}</div>
             <div className="h-6 w-px bg-slate-200"></div>
             <button onClick={onClose} className="p-2 hover:bg-slate-200 rounded-full transition-colors text-slate-400">
               <X className="w-6 h-6" />
@@ -188,7 +188,7 @@ export const TaskReportModal: React.FC<TaskReportModalProps> = ({ task, onClose 
 
             <div className="flex justify-between items-center mb-8 px-4">
               <div className="text-xs font-bold text-slate-600">التاريخ: {new Date().toLocaleDateString('ar-SA')}</div>
-              <div className="text-xs font-bold text-slate-600">الرقم المرجعي: {task.id}-{Date.now().toString().slice(-4)}</div>
+              <div className="text-xs font-bold text-slate-600">الرقم المرجعي: {task.reference ?? task.id}-{Date.now().toString().slice(-4)}</div>
             </div>
 
             <div className="text-center mb-10">
@@ -211,7 +211,7 @@ export const TaskReportModal: React.FC<TaskReportModalProps> = ({ task, onClose 
                     </div>
                     <div className="flex justify-between items-center border-b border-slate-200 pb-2">
                       <span className="text-xs text-slate-500">رقم المهمة:</span>
-                      <span className="text-sm font-bold text-slate-800 font-mono">{task.id}</span>
+                      <span className="text-sm font-bold text-slate-800 font-mono">{task.reference ?? task.id}</span>
                     </div>
                     <div className="flex justify-between items-center border-b border-slate-200 pb-2">
                       <span className="text-xs text-slate-500">تاريخ البدء:</span>

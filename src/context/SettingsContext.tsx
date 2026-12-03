@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
-import { EntityType, Signature, TaskStatus, TaskType, TaskPriority, EmployeeStatus, CorrespondenceType, CorrespondencePriority, CorrespondenceStatus, CorrespondenceConfidentiality, MeetingRoom, MeetingType, MeetingStatus, MeetingActionStatus, MeetingPriorityStatus, RiskCategory, RiskStatus, RiskTreatmentStrategy, RegistrySchema } from '../types';
+import { EntityType, Signature, EmployeeStatus, CorrespondenceType, CorrespondencePriority, CorrespondenceStatus, CorrespondenceConfidentiality, MeetingRoom, MeetingType, MeetingStatus, MeetingActionStatus, MeetingPriorityStatus, RiskCategory, RiskStatus, RiskTreatmentStrategy, RegistrySchema } from '../types';
 import { initialSchemasDb } from '../db/quality';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
+import { api } from '../api/client';
+import { brandingLogoUrl } from '../api/storage';
 
 interface SettingsContextType {
   isAnnouncementEnabled: boolean;
@@ -39,12 +41,6 @@ interface SettingsContextType {
   setEmployeeSignatures: (val: Signature[]) => void;
   taskSignatures: Signature[];
   setTaskSignatures: (val: Signature[]) => void;
-  taskStatuses: TaskStatus[];
-  setTaskStatuses: (val: TaskStatus[]) => void;
-  taskTypes: TaskType[];
-  setTaskTypes: (val: TaskType[]) => void;
-  taskPriorities: TaskPriority[];
-  setTaskPriorities: (val: TaskPriority[]) => void;
   employeeStatuses: EmployeeStatus[];
   setEmployeeStatuses: (val: EmployeeStatus[]) => void;
   employeeRoles: string[];
@@ -122,27 +118,6 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [taskSignatures, setTaskSignatures] = useState<Signature[]>([
     { id: '3', name: 'م. أحمد سالم', role: 'مدير المشاريع' },
     { id: '4', name: 'د. خالد العمري', role: 'مدير الإدارة' }
-  ]);
-  const [taskStatuses, setTaskStatuses] = useState<TaskStatus[]>([
-    { id: 'pending', label: 'بانتظار البدء', color: '#64748b' },
-    { id: 'in_progress', label: 'قيد التنفيذ', color: '#3b82f6' },
-    { id: 'completed', label: 'مكتملة', color: '#10b981' },
-    { id: 'delayed', label: 'متعثرة', color: '#ef4444' },
-    { id: 'postponed', label: 'مؤجلة', color: '#f59e0b' },
-    { id: 'closed_non_final', label: 'مغلق غير نهائي', color: '#64748b' }
-  ]);
-  const [taskTypes, setTaskTypes] = useState<TaskType[]>([
-    { id: 'project', label: 'مشروع' },
-    { id: 'committee', label: 'لجنة' },
-    { id: 'administrative', label: 'قرار إداري' },
-    { id: 'periodic', label: 'مهمة دورية' },
-    { id: 'meeting', label: 'اجتماع' }
-  ]);
-  const [taskPriorities, setTaskPriorities] = useState<TaskPriority[]>([
-    { id: 'low', label: 'منخفضة', color: '#94a3b8' },
-    { id: 'medium', label: 'متوسطة', color: '#3b82f6' },
-    { id: 'high', label: 'عالية', color: '#f59e0b' },
-    { id: 'critical', label: 'عاجلة جداً', color: '#ef4444' }
   ]);
   const [employeeStatuses, setEmployeeStatuses] = useState<EmployeeStatus[]>([
     { id: 'active', label: 'نشط', color: '#10b981' },
@@ -258,13 +233,30 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     const currentSettings = {
     isAnnouncementEnabled, announcementText, facilityName, facilityNameEn, affiliatedEntity, affiliatedEntityEn,
     departmentName, departmentNameEn, countryName, countryNameEn, logo, primaryColor, secondaryColor, language,
-    entityTypes, employeeSignatures, taskSignatures, taskStatuses, taskTypes, taskPriorities, employeeStatuses,
+    entityTypes, employeeSignatures, taskSignatures, employeeStatuses,
     employeeRoles, roleCriteria, reportSignatures, correspondenceTypes, correspondencePriorities, correspondenceStatuses,
     correspondenceConfidentialities, meetingRooms, meetingTypes, meetingStatuses, meetingActionStatuses, meetingPriorityStatuses,
     meetingSignatures, riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories, schemas
   };
 
+  // Everything but the logo goes to the settings document; the logo bytes live
+  // in `FileObject` now and only its id stays on the server settings row.
+  const settingsForFirestore = () => {
+    const payload: Record<string, unknown> = { ...currentSettings };
+    delete payload.logo;
+    return payload;
+  };
+
   useEffect(() => {
+    // The logo is a `FileObject` served by the API; the Firestore document no
+    // longer carries its bytes. This endpoint is public for the login screen.
+    void api
+      .get<{ logoPath: string | null }>('/reference/branding')
+      .then((branding) => {
+        if (branding?.logoPath) setLogo(brandingLogoUrl());
+      })
+      .catch(() => undefined);
+
     const loadSettings = async () => {
       try {
         const docRef = doc(db, 'settings', 'global');
@@ -281,16 +273,12 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
           if (data.departmentNameEn !== undefined) setDepartmentNameEn(data.departmentNameEn);
           if (data.countryName !== undefined) setCountryName(data.countryName);
           if (data.countryNameEn !== undefined) setCountryNameEn(data.countryNameEn);
-          if (data.logo !== undefined) setLogo(data.logo);
           if (data.primaryColor !== undefined) setPrimaryColor(data.primaryColor);
           if (data.secondaryColor !== undefined) setSecondaryColor(data.secondaryColor);
           if (data.language !== undefined) setLanguage(data.language);
           if (data.entityTypes !== undefined) setEntityTypes(data.entityTypes);
           if (data.employeeSignatures !== undefined) setEmployeeSignatures(data.employeeSignatures);
           if (data.taskSignatures !== undefined) setTaskSignatures(data.taskSignatures);
-          if (data.taskStatuses !== undefined) setTaskStatuses(data.taskStatuses);
-          if (data.taskTypes !== undefined) setTaskTypes(data.taskTypes);
-          if (data.taskPriorities !== undefined) setTaskPriorities(data.taskPriorities);
           if (data.employeeStatuses !== undefined) setEmployeeStatuses(data.employeeStatuses);
           if (data.employeeRoles !== undefined) setEmployeeRoles(data.employeeRoles);
           if (data.roleCriteria !== undefined) setRoleCriteria(data.roleCriteria);
@@ -312,7 +300,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
           if (data.schemas !== undefined) setSchemas(data.schemas);
         } else {
           // Initialize with default currentSettings
-          await setDoc(docRef, currentSettings);
+          await setDoc(docRef, settingsForFirestore());
         }
       } catch (e) {
         console.error("Error loading settings", e);
@@ -328,14 +316,14 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     if (!isLoaded) return;
     const saveSettings = async () => {
       try {
-        await setDoc(doc(db, 'settings', 'global'), currentSettings);
+        await setDoc(doc(db, 'settings', 'global'), settingsForFirestore());
       } catch (e) {
         console.error("Error saving settings", e);
       }
     };
     const timer = setTimeout(saveSettings, 1000); // Debounce
     return () => clearTimeout(timer);
-  }, [isLoaded, currentSettings.isAnnouncementEnabled, currentSettings.announcementText, currentSettings.facilityName, currentSettings.facilityNameEn, currentSettings.affiliatedEntity, currentSettings.affiliatedEntityEn, currentSettings.departmentName, currentSettings.departmentNameEn, currentSettings.countryName, currentSettings.countryNameEn, currentSettings.logo, currentSettings.primaryColor, currentSettings.secondaryColor, currentSettings.language, currentSettings.entityTypes, currentSettings.employeeSignatures, currentSettings.taskSignatures, currentSettings.taskStatuses, currentSettings.taskTypes, currentSettings.taskPriorities, currentSettings.employeeStatuses, currentSettings.employeeRoles, currentSettings.roleCriteria, currentSettings.reportSignatures, currentSettings.correspondenceTypes, currentSettings.correspondencePriorities, currentSettings.correspondenceStatuses, currentSettings.correspondenceConfidentialities, currentSettings.meetingRooms, currentSettings.meetingTypes, currentSettings.meetingStatuses, currentSettings.meetingActionStatuses, currentSettings.meetingPriorityStatuses, currentSettings.meetingSignatures, currentSettings.riskCategories, currentSettings.riskStatuses, currentSettings.riskTreatmentStrategies, currentSettings.kpiCategories, currentSettings.schemas]);
+  }, [isLoaded, currentSettings.isAnnouncementEnabled, currentSettings.announcementText, currentSettings.facilityName, currentSettings.facilityNameEn, currentSettings.affiliatedEntity, currentSettings.affiliatedEntityEn, currentSettings.departmentName, currentSettings.departmentNameEn, currentSettings.countryName, currentSettings.countryNameEn, currentSettings.logo, currentSettings.primaryColor, currentSettings.secondaryColor, currentSettings.language, currentSettings.entityTypes, currentSettings.employeeSignatures, currentSettings.taskSignatures, currentSettings.employeeStatuses, currentSettings.employeeRoles, currentSettings.roleCriteria, currentSettings.reportSignatures, currentSettings.correspondenceTypes, currentSettings.correspondencePriorities, currentSettings.correspondenceStatuses, currentSettings.correspondenceConfidentialities, currentSettings.meetingRooms, currentSettings.meetingTypes, currentSettings.meetingStatuses, currentSettings.meetingActionStatuses, currentSettings.meetingPriorityStatuses, currentSettings.meetingSignatures, currentSettings.riskCategories, currentSettings.riskStatuses, currentSettings.riskTreatmentStrategies, currentSettings.kpiCategories, currentSettings.schemas]);
 
   // Apply body dir when language changes
   useEffect(() => {
@@ -379,9 +367,6 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
       entityTypes, setEntityTypes,
       employeeSignatures, setEmployeeSignatures,
       taskSignatures, setTaskSignatures,
-      taskStatuses, setTaskStatuses,
-      taskTypes, setTaskTypes,
-      taskPriorities, setTaskPriorities,
       employeeStatuses, setEmployeeStatuses,
       employeeRoles, setEmployeeRoles,
       roleCriteria, setRoleCriteria,

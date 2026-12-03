@@ -1,24 +1,35 @@
 import React from 'react';
-import { Plus, Trash2, CheckCircle2, XCircle, Users } from 'lucide-react';
+import { Plus, Trash2, CheckCircle2, XCircle } from 'lucide-react';
 import { MeetingAttendee } from '../../../types';
+import { useOrgEntities } from '../../../api/reference';
+
+interface NewAttendeeDraft {
+  name: string;
+  role: string;
+  departmentId: string;
+  isRequired: boolean;
+}
 
 interface MeetingAttendeesProps {
   attendees: MeetingAttendee[];
   setAttendees: React.Dispatch<React.SetStateAction<MeetingAttendee[]>>;
-  newAttendee: { name: string; role: string; department: string; isRequired: boolean };
-  setNewAttendee: React.Dispatch<React.SetStateAction<{ name: string; role: string; department: string; isRequired: boolean }>>;
+  newAttendee: NewAttendeeDraft;
+  setNewAttendee: React.Dispatch<React.SetStateAction<NewAttendeeDraft>>;
   addAttendee: () => void;
-  toggleAttendance: (id: string) => void;
+  toggleAttendance: (attendee: MeetingAttendee) => void;
+  removeAttendee: (id: string) => void;
 }
 
 export const MeetingAttendees: React.FC<MeetingAttendeesProps> = ({
   attendees,
-  setAttendees,
   newAttendee,
   setNewAttendee,
   addAttendee,
-  toggleAttendance
+  toggleAttendance,
+  removeAttendee
 }) => {
+  const { departments } = useOrgEntities();
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -49,13 +60,16 @@ export const MeetingAttendees: React.FC<MeetingAttendeesProps> = ({
         </div>
         <div className="w-48 space-y-1">
           <label className="text-[10px] font-black text-slate-400 uppercase">القسم</label>
-          <input 
-            type="text" 
+          <select
             className="w-full bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 py-3"
-            placeholder="تكنولوجيا المعلومات..."
-            value={newAttendee.department}
-            onChange={(e) => setNewAttendee({...newAttendee, department: e.target.value})}
-          />
+            value={newAttendee.departmentId}
+            onChange={(e) => setNewAttendee({...newAttendee, departmentId: e.target.value})}
+          >
+            <option value="">بدون قسم...</option>
+            {departments.map(org => (
+              <option key={org.id} value={org.id}>{org.name}</option>
+            ))}
+          </select>
         </div>
         <button 
           onClick={addAttendee}
@@ -88,11 +102,11 @@ export const MeetingAttendees: React.FC<MeetingAttendeesProps> = ({
                     <span className="font-bold text-slate-900">{attendee.name}</span>
                   </div>
                 </td>
-                <td className="px-6 py-4 text-sm text-slate-600">{attendee.department}</td>
+                <td className="px-6 py-4 text-sm text-slate-600">{attendee.department || '—'}</td>
                 <td className="px-6 py-4 text-sm text-slate-600">{attendee.role}</td>
                 <td className="px-6 py-4">
                   <button 
-                    onClick={() => toggleAttendance(attendee.id)}
+                    onClick={() => toggleAttendance(attendee)}
                     className={`flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-black transition-all ${
                       attendee.isPresent ? 'bg-green-50 text-green-600 hover:bg-green-100' : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
                     }`}
@@ -103,7 +117,7 @@ export const MeetingAttendees: React.FC<MeetingAttendeesProps> = ({
                 </td>
                 <td className="px-6 py-4 text-left">
                   <button 
-                    onClick={() => setAttendees(attendees.filter(a => a.id !== attendee.id))}
+                    onClick={() => removeAttendee(attendee.id)}
                     className="text-slate-400 hover:text-rose-500 transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -111,6 +125,11 @@ export const MeetingAttendees: React.FC<MeetingAttendeesProps> = ({
                 </td>
               </tr>
             ))}
+            {attendees.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-6 py-12 text-center text-slate-400 text-sm">لا يوجد مشاركون مسجلون بعد.</td>
+              </tr>
+            )}
           </tbody>
         </table>
         </div>

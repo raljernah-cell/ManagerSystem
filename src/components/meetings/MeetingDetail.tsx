@@ -9,30 +9,17 @@ import {
   Download,
   CheckSquare,
   MessageSquare,
-  Paperclip,
   Save,
   Plus,
-  Trash2,
-  CheckCircle2,
-  XCircle,
-  MoreVertical,
   Eye,
-  ExternalLink,
-  Network,
-  Archive,
-  X,
-  FileCheck,
-  HardDrive,
-  Sparkles,
-  Check
+  Check,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Meeting, MeetingAttendee, MeetingAgendaItem, MeetingActionItem, Task } from '../../types';
+import { Meeting, MeetingAttendee, MeetingAgendaItem, MeetingActionItem, MeetingRoom, MeetingStatus, Task } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
-import { useTasks } from '../../context/TaskContext';
-import { useArchive } from '../../context/ArchiveContext';
 import { exportMeetingToPDF } from '../../utils/meetingExport';
-import { initialOrgChart, meetingRooms } from '../../data';
+import { useEmployees, useOrgEntities } from '../../api/reference';
 import { TaskSlideOver } from '../tasks/TaskSlideOver';
 import { MeetingAgenda } from './tabs/MeetingAgenda';
 import { MeetingAttendees } from './tabs/MeetingAttendees';
@@ -42,14 +29,39 @@ import { FollowUpModal } from './tabs/FollowUpModal';
 interface MeetingDetailProps {
   meeting: Meeting;
   onBack: () => void;
-  onUpdate: (updatedMeeting: Meeting) => void;
+  /** Persists the minutes only; rejects when the server refuses the write. */
+  onUpdate: (minutes: string) => Promise<void> | void;
   onCreateFollowUp?: (followUp: Partial<Meeting>) => void;
+  statuses: MeetingStatus[];
+  rooms: MeetingRoom[];
+  /** Child rows are written immediately; each rejects when the server refuses. */
+  onAddAgendaItem: (item: { title: string; duration: number; presenter: string }) => Promise<MeetingAgendaItem>;
+  onRemoveAgendaItem: (id: string) => Promise<void>;
+  onAddAttendee: (attendee: { name: string; role: string; departmentId: string; isRequired: boolean }) => Promise<MeetingAttendee>;
+  onToggleAttendance: (attendee: MeetingAttendee) => Promise<MeetingAttendee>;
+  onRemoveAttendee: (id: string) => Promise<void>;
+  onAddActionItem: (action: Omit<MeetingActionItem, 'id'>) => Promise<MeetingActionItem>;
+  onUpdateActionItem: (action: MeetingActionItem) => Promise<MeetingActionItem>;
+  onRemoveActionItem: (id: string) => Promise<void>;
 }
 
-export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, onUpdate, onCreateFollowUp }) => {
-  const { 
-    meetingStatuses, 
-    meetingRooms, 
+export const MeetingDetail: React.FC<MeetingDetailProps> = ({
+  meeting,
+  onBack,
+  onUpdate,
+  onCreateFollowUp,
+  statuses,
+  rooms,
+  onAddAgendaItem,
+  onRemoveAgendaItem,
+  onAddAttendee,
+  onToggleAttendance,
+  onRemoveAttendee,
+  onAddActionItem,
+  onUpdateActionItem,
+  onRemoveActionItem,
+}) => {
+  const {
     meetingActionStatuses, 
     meetingPriorityStatuses,
     meetingSignatures,
@@ -58,62 +70,58 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
     departmentName,
     logo
   } = useSettings();
-  const { setTasks: setGlobalTasks } = useTasks();
-  const [activeTab, setActiveTab] = useState<'details' | 'agenda' | 'minutes' | 'actions' | 'attendees' | 'approvals' | 'archive'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'agenda' | 'minutes' | 'actions' | 'attendees'>('details');
   const [minutes, setMinutes] = useState(meeting.minutes || '');
   const [agenda, setAgenda] = useState<MeetingAgendaItem[]>(meeting.agenda || []);
   const [attendees, setAttendees] = useState<MeetingAttendee[]>(meeting.attendees || []);
   const [actionItems, setActionItems] = useState<MeetingActionItem[]>(meeting.actionItems || []);
-  const [approvals, setApprovals] = useState<Record<string, { approved: boolean; date: string }>>(meeting.approvals || {});
   const [isSaving, setIsSaving] = useState(false);
-  const [attachments, setAttachments] = useState(meeting.attachments || []);
-  const [isDragging, setIsDragging] = useState(false);
-  
-  const [viewingAttachment, setViewingAttachment] = useState<any | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState<any | null>(null);
   const [editingAction, setEditingAction] = useState<MeetingActionItem | null>(null);
   const [selectedTaskAction, setSelectedTaskAction] = useState<Task | null>(null);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [showFollowUpModal, setShowFollowUpModal] = useState(false);
-  const [followUpData, setFollowUpData] = useState<Partial<Meeting> | null>(null);
   
   const containerRef = useRef<HTMLDivElement>(null);
   const printRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { departments: orgEntities } = useOrgEntities();
+  const { employees } = useEmployees();
+
+  const emptyNewAction = () => ({
+    task: '',
+    assignee: '',
+    assigneeId: '',
+    dueDate: new Date().toLocaleDateString('en-CA'),
+    status: meetingActionStatuses[0]?.id || 'pending',
+    priority: meetingPriorityStatuses[0]?.id || 'medium',
+    executingEntity: '',
+    executingEntityId: '',
+    followUpPerson: '',
+    followUpId: '',
+    progress: 0,
+    actualCompletionDate: '',
+    createdAt: new Date().toLocaleDateString('en-CA'),
+  });
 
   // Form states for new items
   const [newAgenda, setNewAgenda] = useState({ title: '', duration: 15, presenter: '' });
-  const [newAction, setNewAction] = useState({ 
-    task: '', 
-    assignee: '', 
-    dueDate: '', 
-    status: meetingActionStatuses[0]?.id || 'pending', 
-    priority: meetingPriorityStatuses[0]?.id || 'medium',
-    executingEntity: '',
-    followUpPerson: '',
-    progress: 0,
-    actualCompletionDate: '',
-    createdAt: new Date().toISOString().split('T')[0]
-  });
-  const [newAttendee, setNewAttendee] = useState({ name: '', role: '', department: '', isRequired: true });
+  const [newAction, setNewAction] = useState(() => emptyNewAction());
+  const [newAttendee, setNewAttendee] = useState({ name: '', role: '', departmentId: '', isRequired: true });
 
+  const meetingStatuses = statuses;
+  const meetingRooms = rooms;
   const room = meetingRooms.find(r => r.id === meeting.roomId);
   const status = meetingStatuses.find(s => s.id === meeting.statusId);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setIsSaving(true);
-    setTimeout(() => {
-      onUpdate({
-        ...meeting,
-        minutes,
-        agenda,
-        attendees,
-        actionItems,
-        attachments,
-        approvals
-      });
+    try {
+      await onUpdate(minutes);
+      showToast('تم حفظ نص المحضر في الخادم. المحاور والحضور والتوصيات تُحفظ فور إضافتها.');
+    } catch (saveError) {
+      showToast(saveError instanceof Error ? saveError.message : 'تعذر حفظ المحضر.');
+    } finally {
       setIsSaving(false);
-    }, 800);
+    }
   };
 
   const handleCreateFollowUp = (modalData: { date: string; startTime: string; endTime: string; roomId: string }) => {
@@ -128,58 +136,24 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
     onCreateFollowUp({
       title: `متابعة: ${meeting.title}`,
       typeId: meeting.typeId,
-      statusId: 'scheduled',
       roomId: modalData.roomId,
-      organizer: meeting.organizer,
-      attendees: attendees.map(a => ({ ...a, isPresent: false })), // Reset attendance
-      agenda: agenda.map(a => ({...a, id: Math.random().toString(36).substr(2, 9)})), 
-      actionItems: incompleteActions.map(a => ({...a, id: Math.random().toString(36).substr(2, 9), createdAt: modalData.date})),
+      attendees: attendees.map(a => ({ ...a, isPresent: false })),
+      agenda,
+      actionItems: incompleteActions,
       date: modalData.date,
       startTime: modalData.startTime,
       endTime: modalData.endTime,
-      parentMeetingId: meeting.id,
-      changeLog: [
-        `تم إنشاء الاجتماع كاجتماع إلحاقي للاجتماع: ${meeting.title}`,
-        `تم ترحيل ${incompleteActions.length} قرارات غير مكتملة من الاجتماع السابق.`
-      ]
     });
   };
 
-  const handleFileUpload = (files: FileList | null) => {
-    if (!files) return;
-    
-    const newAttachments = Array.from(files).map(file => ({
-      id: Math.random().toString(36).substr(2, 9),
-      name: file.name,
-      size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
-      type: file.type
-    }));
-    
-    setAttachments(prev => [...prev, ...newAttachments]);
-  };
-
-  const onDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const onDragLeave = () => {
-    setIsDragging(false);
-  };
-
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    handleFileUpload(e.dataTransfer.files);
-  };
-
-  const removeAttachment = (id: string, name: string) => {
-    setConfirmingDelete({ id, name });
-  };
-
-  const updateActionItem = (updatedAction: MeetingActionItem) => {
-    setActionItems(prev => prev.map(a => a.id === updatedAction.id ? updatedAction : a));
-    setEditingAction(null);
+  const updateActionItem = async (updatedAction: MeetingActionItem) => {
+    try {
+      const saved = await onUpdateActionItem(updatedAction);
+      setActionItems(prev => prev.map(a => a.id === saved.id ? saved : a));
+      setEditingAction(null);
+    } catch (updateError) {
+      showToast(updateError instanceof Error ? updateError.message : 'تعذر حفظ التوصية.');
+    }
   };
 
   const mapActionToTask = (action: MeetingActionItem): Task => {
@@ -203,41 +177,28 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
   };
 
   const handleUpdateTaskFromSlideOver = (updatedTask: Task) => {
-    setActionItems(prev => prev.map(a => {
-      if (a.id === updatedTask.id) {
-        return {
-          ...a,
-          task: updatedTask.title,
-          assignee: updatedTask.assignee,
-          dueDate: updatedTask.dueDate,
-          status: updatedTask.status,
-          executingEntity: updatedTask.department,
-          progress: updatedTask.progress,
-          actualCompletionDate: updatedTask.actualCompletionDate,
-          priority: updatedTask.priority
-        };
-      }
-      return a;
-    }));
-    setSelectedTaskAction(updatedTask);
+    const current = actionItems.find(a => a.id === updatedTask.id);
+    if (!current) return;
+    // Assignee/org stay as the saved ids; the slide-over edits free text only.
+    const merged: MeetingActionItem = {
+      ...current,
+      task: updatedTask.title,
+      dueDate: updatedTask.dueDate,
+      status: updatedTask.status,
+      progress: updatedTask.progress,
+      actualCompletionDate: updatedTask.actualCompletionDate,
+      priority: updatedTask.priority,
+    };
+    void onUpdateActionItem(merged)
+      .then((saved) => {
+        setActionItems(prev => prev.map(a => (a.id === saved.id ? saved : a)));
+        setSelectedTaskAction(updatedTask);
+      })
+      .catch((updateError) =>
+        showToast(updateError instanceof Error ? updateError.message : 'تعذر حفظ التوصية.'),
+      );
   };
 
-  const confirmDelete = () => {
-    if (confirmingDelete) {
-      setAttachments(prev => prev.filter(a => a.id !== confirmingDelete.id));
-      setConfirmingDelete(null);
-    }
-  };
-
-  const cancelDelete = () => {
-    setConfirmingDelete(null);
-  };
-
-  const openAttachment = (file: any) => {
-    setViewingAttachment(file);
-  };
-
-  const { addToArchive } = useArchive();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -246,45 +207,6 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
     setTimeout(() => setToastMessage(null), 3500);
   };
   
-  const handleArchive = async () => {
-    setIsExporting(true);
-    try {
-      const pdfBase64 = await exportMeetingToPDF({
-        meeting,
-        minutes,
-        agenda,
-        attendees,
-        actionItems,
-        approvals,
-        settings: {
-          facilityName,
-          affiliatedEntity,
-          departmentName,
-          logo,
-          meetingStatuses,
-          meetingPriorityStatuses,
-          meetingActionStatuses,
-          meetingSignatures,
-          meetingRooms
-        }
-      });
-      
-      addToArchive({
-        title: `محضر اجتماع: ${meeting.title}`,
-        type: 'meeting',
-        date: meeting.date,
-        snapshot: { ...meeting, minutes, agenda, attendees, actionItems, attachments, approvals },
-        pdfBase64
-      });
-      showToast('تم تحميل المحضر مباشرة إلى جهازك وحفظ نسخة معتمدة في الأرشيف العام بنجاح');
-    } catch (error) {
-      console.error('Error archiving PDF:', error);
-      showToast('حدث خطأ أثناء تصدير المحضر. يرجى المحاولة مرة أخرى.');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
   const handlePrint = async () => {
     setIsExporting(true);
     try {
@@ -294,7 +216,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
         agenda,
         attendees,
         actionItems,
-        approvals,
+        approvals: {},
         settings: {
           facilityName,
           affiliatedEntity,
@@ -316,43 +238,92 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
     }
   };
 
-  const toggleAttendance = (id: string) => {
-    setAttendees(prev => prev.map(a => a.id === id ? { ...a, isPresent: !a.isPresent } : a));
+  const toggleAttendance = async (attendee: MeetingAttendee) => {
+    try {
+      const saved = await onToggleAttendance(attendee);
+      setAttendees(prev => prev.map(a => (a.id === saved.id ? saved : a)));
+    } catch (toggleError) {
+      showToast(toggleError instanceof Error ? toggleError.message : 'تعذر حفظ حالة الحضور.');
+    }
   };
 
-  const addAgendaItem = () => {
+  const addAgendaItem = async () => {
     if (!newAgenda.title) return;
-    setAgenda(prev => [...prev, { ...newAgenda, id: Date.now().toString() }]);
-    setNewAgenda({ title: '', duration: 15, presenter: '' });
+    try {
+      const created = await onAddAgendaItem(newAgenda);
+      setAgenda(prev => [...prev, created]);
+      setNewAgenda({ title: '', duration: 15, presenter: '' });
+    } catch (addError) {
+      showToast(addError instanceof Error ? addError.message : 'تعذر حفظ بند المحاور.');
+    }
   };
 
-  const addActionItem = () => {
-    if (!newAction.task) return;
-    const newActionItem = { ...newAction, id: Date.now().toString() };
-    setActionItems(prev => [...prev, newActionItem]);
-    
-    // Sync to Tasks
-    const newTask = mapActionToTask(newActionItem);
-    setGlobalTasks(prev => [...prev, newTask]);
-
-    setNewAction({ 
-      task: '', 
-      assignee: '', 
-      dueDate: '', 
-      status: meetingActionStatuses[0]?.id || 'pending', 
-      priority: meetingPriorityStatuses[0]?.id || 'medium',
-      executingEntity: '',
-      followUpPerson: '',
-      progress: 0,
-      actualCompletionDate: '',
-      createdAt: new Date().toISOString().split('T')[0]
-    });
+  const removeAgendaItem = async (id: string) => {
+    try {
+      await onRemoveAgendaItem(id);
+      setAgenda(prev => prev.filter(a => a.id !== id));
+    } catch (removeError) {
+      showToast(removeError instanceof Error ? removeError.message : 'تعذر حذف بند المحاور.');
+    }
   };
 
-  const addAttendee = () => {
-    if (!newAttendee.name) return;
-    setAttendees(prev => [...prev, { ...newAttendee, id: Date.now().toString(), isPresent: false }]);
-    setNewAttendee({ name: '', role: '', department: '', isRequired: true });
+  const addActionItem = async () => {
+    if (!newAction.task.trim()) return;
+    try {
+      const created = await onAddActionItem({
+        task: newAction.task,
+        assignee: newAction.assignee,
+        assigneeId: newAction.assigneeId || undefined,
+        executingEntity: newAction.executingEntity,
+        executingEntityId: newAction.executingEntityId || undefined,
+        followUpPerson: newAction.followUpPerson,
+        followUpId: newAction.followUpId || undefined,
+        dueDate: newAction.dueDate,
+        status: newAction.status,
+        priority: newAction.priority,
+        progress: newAction.progress,
+        actualCompletionDate: newAction.actualCompletionDate || undefined,
+        createdAt: newAction.createdAt,
+      });
+      setActionItems(prev => [...prev, created]);
+      setNewAction(emptyNewAction());
+    } catch (addError) {
+      showToast(addError instanceof Error ? addError.message : 'تعذر حفظ التوصية.');
+    }
+  };
+
+  const removeActionItem = async (id: string) => {
+    try {
+      await onRemoveActionItem(id);
+      setActionItems(prev => prev.filter(a => a.id !== id));
+    } catch (removeError) {
+      showToast(removeError instanceof Error ? removeError.message : 'تعذر حذف التوصية.');
+    }
+  };
+
+  const addAttendee = async () => {
+    if (!newAttendee.name.trim()) return;
+    try {
+      const created = await onAddAttendee({
+        name: newAttendee.name,
+        role: newAttendee.role,
+        departmentId: newAttendee.departmentId,
+        isRequired: newAttendee.isRequired,
+      });
+      setAttendees(prev => [...prev, created]);
+      setNewAttendee({ name: '', role: '', departmentId: '', isRequired: true });
+    } catch (addError) {
+      showToast(addError instanceof Error ? addError.message : 'تعذر حفظ المشارك.');
+    }
+  };
+
+  const removeAttendee = async (id: string) => {
+    try {
+      await onRemoveAttendee(id);
+      setAttendees(prev => prev.filter(a => a.id !== id));
+    } catch (removeError) {
+      showToast(removeError instanceof Error ? removeError.message : 'تعذر حذف المشارك.');
+    }
   };
 
   const calculateDelay = (dueDate: string, actualDate?: string) => {
@@ -403,14 +374,6 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                 </button>
               )}
               <button 
-                onClick={handleArchive}
-                className="flex items-center gap-2 px-4 py-2 bg-amber-500/20 text-amber-100 hover:bg-amber-500/40 rounded-xl text-xs font-black transition-all"
-                title="أرشفة المحضر كنسخة غير قابلة للتعديل"
-              >
-                <Save className="w-4 h-4" />
-                أرشفة
-              </button>
-              <button 
                 onClick={() => setShowPrintPreview(true)}
                 className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-black transition-all"
               >
@@ -430,7 +393,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                 className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl text-xs font-black transition-all shadow-lg shadow-blue-900/20"
               >
                 {isSaving ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <Save className="w-4 h-4" />}
-                {isSaving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
+                {isSaving ? 'جاري الحفظ...' : 'حفظ المحضر'}
               </button>
             </div>
           </div>
@@ -460,7 +423,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
               </div>
               <div>
                 <div className="text-[10px] font-black opacity-50 uppercase">المكان</div>
-                <div className="text-sm font-bold">{room?.name}</div>
+                <div className="text-sm font-bold">{room?.name || '—'}</div>
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -469,7 +432,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
               </div>
               <div>
                 <div className="text-[10px] font-black opacity-50 uppercase">المنظم</div>
-                <div className="text-sm font-bold">{meeting.organizer}</div>
+                <div className="text-sm font-bold">{meeting.organizer || '—'}</div>
               </div>
             </div>
           </div>
@@ -482,8 +445,6 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
               { id: 'minutes', label: 'محضر الاجتماع', icon: MessageSquare },
               { id: 'actions', label: 'التوصيات والقرارات', icon: Plus },
               { id: 'attendees', label: 'المشاركين والحضور', icon: Users },
-              { id: 'approvals', label: 'الاعتمادات', icon: CheckCircle2 },
-              { id: 'archive', label: 'الأرشيف', icon: Archive },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -502,7 +463,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
       <div className="flex-1 overflow-hidden flex flex-col">
         {/* Tab Panels */}
         <div className="flex-1 overflow-y-auto p-8 custom-scrollbar bg-slate-50/30">
-          <div className="max-w-6xl mx-auto">
+          <div className="max-w-6xl mx-auto space-y-4">
             <FollowUpModal 
         isOpen={showFollowUpModal} 
         onClose={() => setShowFollowUpModal(false)}
@@ -560,6 +521,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                     newAgenda={newAgenda}
                     setNewAgenda={setNewAgenda}
                     addAgendaItem={addAgendaItem}
+                    removeAgendaItem={removeAgendaItem}
                   />
                 )}
 
@@ -570,6 +532,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                     newAction={newAction}
                     setNewAction={setNewAction}
                     addActionItem={addActionItem}
+                    removeActionItem={removeActionItem}
                     meetingPriorityStatuses={meetingPriorityStatuses}
                     meetingActionStatuses={meetingActionStatuses}
                     setSelectedTaskAction={setSelectedTaskAction}
@@ -586,11 +549,12 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                     setNewAttendee={setNewAttendee}
                     addAttendee={addAttendee}
                     toggleAttendance={toggleAttendance}
+                    removeAttendee={removeAttendee}
                   />
                 )}
 
                 {activeTab === 'details' && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                  <div className="grid grid-cols-1 gap-8">
                     <div className="space-y-6">
                       <h2 className="text-xl font-black text-slate-900">بيانات الاجتماع الأساسية</h2>
                       <div className="bg-white p-6 border border-slate-200 rounded-2xl shadow-sm space-y-4">
@@ -652,279 +616,15 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                       )}
                     </div>
 
-                    <div className="space-y-6">
-                      <h2 className="text-xl font-black text-slate-900">المرفقات والوثائق</h2>
-                      <input 
-                        type="file" 
-                        ref={fileInputRef} 
-                        className="hidden" 
-                        multiple 
-                        onChange={(e) => handleFileUpload(e.target.files)}
-                      />
-                      <div 
-                        onClick={() => fileInputRef.current?.click()}
-                        onDragOver={onDragOver}
-                        onDragLeave={onDragLeave}
-                        onDrop={onDrop}
-                        className={`bg-white border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center group transition-all cursor-pointer ${
-                          isDragging ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 hover:border-blue-400'
-                        }`}
-                      >
-                        <div className={`w-12 h-12 rounded-xl flex items-center justify-center mb-3 transition-all ${
-                          isDragging ? 'bg-blue-500 text-white' : 'bg-slate-50 text-slate-400 group-hover:bg-blue-50 group-hover:text-blue-500'
-                        }`}>
-                          <Paperclip className="w-6 h-6" />
-                        </div>
-                        <div className="text-sm font-bold text-slate-900 mb-1">
-                          {isDragging ? 'أفلت الملفات الآن' : 'اسحب الملفات هنا أو اضغط للرفع'}
-                        </div>
-                        <div className="text-[10px] font-black text-slate-400 uppercase">PDF, DOCX, XLSX (MAX 10MB)</div>
-                      </div>
-                      
-                      <div className="space-y-2">
-                        {attachments.map(file => (
-                          <div 
-                            key={file.id} 
-                            onClick={() => openAttachment(file)}
-                            className="flex items-center justify-between p-3 bg-white border border-slate-200 rounded-xl hover:border-blue-200 hover:bg-blue-50/10 transition-all cursor-pointer group/file"
-                          >
-                            <div className="flex items-center gap-3">
-                              <div className="p-2 bg-blue-50 text-blue-600 rounded-lg group-hover/file:bg-blue-100 transition-all">
-                                <Download className="w-4 h-4" />
-                              </div>
-                              <div>
-                                <div className="text-xs font-bold text-slate-900">{file.name}</div>
-                                <div className="text-[9px] font-black text-slate-400 uppercase">{file.size}</div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button 
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openAttachment(file);
-                                }}
-                                className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all"
-                                title="فتح الملف"
-                              >
-                                <ExternalLink className="w-4 h-4" />
-                              </button>
-                              <button 
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  removeAttachment(file.id, file.name);
-                                }}
-                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
-                                title="حذف"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 )}
 
-                {activeTab === 'approvals' && (
-                  <div className="space-y-6">
-                    <h2 className="text-xl font-black text-slate-900">الاعتمادات الرقمية</h2>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {meetingSignatures.map(sig => {
-                        const isApproved = approvals[sig.id]?.approved;
-                        return (
-                          <div key={sig.id} className="bg-white p-6 border border-slate-200 rounded-2xl shadow-sm space-y-4">
-                            <div className="flex items-start justify-between">
-                              <div>
-                                <div className="text-[10px] font-black text-slate-400 uppercase mb-1">{sig.role}</div>
-                                <div className="text-base font-bold text-slate-900">{sig.name}</div>
-                              </div>
-                              <div className={`px-3 py-1 rounded-full text-[10px] font-black uppercase ${isApproved ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                                {isApproved ? 'تم الاعتماد' : 'بانتظار الاعتماد'}
-                              </div>
-                            </div>
-                            
-                            {isApproved && (
-                              <div className="text-xs font-bold text-slate-500 flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                                تاريخ الاعتماد: {approvals[sig.id].date}
-                              </div>
-                            )}
 
-                            <div className="pt-4 border-t border-slate-100">
-                              <button
-                                onClick={() => {
-                                  setApprovals(prev => ({
-                                    ...prev,
-                                    [sig.id]: {
-                                      approved: !isApproved,
-                                      date: new Date().toLocaleDateString('ar-SA')
-                                    }
-                                  }));
-                                }}
-                                className={`w-full py-2.5 rounded-xl text-sm font-bold transition-all ${isApproved ? 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg shadow-blue-100'}`}
-                              >
-                                {isApproved ? 'إلغاء الاعتماد' : 'اعتماد المحضر'}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {meetingSignatures.length === 0 && (
-                        <div className="col-span-full py-12 text-center bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl text-slate-400">
-                          لا يوجد توقيعات مضافة لهذا الاجتماع
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === 'archive' && (
-                  <div className="space-y-6">
-                    <h2 className="text-xl font-black text-slate-900">الأرشيف</h2>
-                    {meeting.archivedVersions && meeting.archivedVersions.length > 0 ? (
-                      meeting.archivedVersions.map(ver => (
-                        <div key={ver.id} className="p-6 bg-white border border-slate-200 rounded-2xl shadow-sm space-y-4">
-                          <div className="flex justify-between">
-                            <span className="text-sm font-bold text-slate-900">تاريخ الأرشفة: {new Date(ver.archivedAt).toLocaleString('ar-SA')}</span>
-                            <span className="text-sm font-bold text-slate-500">مؤرشف بواسطة: {ver.archivedBy}</span>
-                          </div>
-                          <div className="text-sm text-slate-600">
-                            اجتماع رقم: {ver.snapshot.id}
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="p-8 text-center text-slate-400 bg-white border border-slate-200 rounded-2xl">لا توجد نسخ مؤرشفة لهذا الاجتماع.</div>
-                    )}
-                  </div>
-                )}
               </motion.div>
             </AnimatePresence>
           </div>
         </div>
       </div>
-
-      {/* Document Viewer Modal */}
-      <AnimatePresence>
-        {viewingAttachment && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-3xl w-full max-w-4xl h-[80vh] flex flex-col shadow-2xl overflow-hidden"
-            >
-              {/* Modal Header */}
-              <div className="p-6 bg-slate-900 text-white flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="p-2 bg-blue-500 rounded-xl">
-                    <Paperclip className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-lg">{viewingAttachment.name}</h3>
-                    <div className="text-[10px] font-black opacity-50 uppercase tracking-widest">{viewingAttachment.size} • {viewingAttachment.type}</div>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setViewingAttachment(null)}
-                  className="p-2 hover:bg-white/10 rounded-full transition-all"
-                >
-                  <XCircle className="w-6 h-6" />
-                </button>
-              </div>
-              
-              {/* Modal Body / Preview */}
-              <div className="flex-1 bg-slate-100 p-8 flex items-center justify-center overflow-auto">
-                <div className="w-full max-w-2xl bg-white aspect-[3/4] shadow-xl p-12 relative">
-                  {/* Watermark */}
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.03] select-none">
-                    <div className="text-[120px] font-black -rotate-45">HEALTH ERP</div>
-                  </div>
-                  
-                  <div className="relative space-y-6">
-                    <div className="flex justify-between items-center border-b pb-4">
-                      <div className="text-xl font-black">معاينة الوثيقة</div>
-                      <div className="text-xs font-bold text-slate-400">نظام إدارة الحوكمة</div>
-                    </div>
-                    
-                    <div className="space-y-4 text-right" dir="rtl">
-                      <div className="h-4 bg-slate-100 rounded w-3/4"></div>
-                      <div className="h-4 bg-slate-100 rounded w-1/2"></div>
-                      <div className="h-4 bg-slate-100 rounded w-full"></div>
-                      <div className="h-4 bg-slate-100 rounded w-5/6"></div>
-                    </div>
-                    
-                    <div className="pt-8 flex flex-col items-center justify-center text-center space-y-4">
-                      <div className="p-6 bg-blue-50 text-blue-600 rounded-3xl">
-                        <Paperclip className="w-12 h-12" />
-                      </div>
-                      <div>
-                        <h4 className="text-lg font-black text-slate-900">هذه معاينة افتراضية للملف</h4>
-                        <p className="text-sm font-bold text-slate-500 max-w-xs mt-2">
-                          في البيئة الحقيقية، سيتم تحميل الملف من الخادم وعرضه مباشرة هنا (PDF Viewer, Image, etc).
-                        </p>
-                      </div>
-                      <button className="px-6 py-3 bg-slate-900 text-white rounded-xl font-black text-xs flex items-center gap-2 hover:bg-slate-800 transition-all">
-                        <Download className="w-4 h-4" />
-                        تحميل النسخة الأصلية
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      
-      {/* Delete Confirmation Modal */}
-      <AnimatePresence>
-        {confirmingDelete && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-3xl w-full max-w-sm flex flex-col shadow-2xl overflow-hidden p-8 text-center"
-            >
-              <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mx-auto mb-6">
-                <Trash2 className="w-8 h-8" />
-              </div>
-              
-              <h3 className="text-xl font-black text-slate-900 mb-2">تأكيد الحذف</h3>
-              <p className="text-sm font-bold text-slate-500 mb-8 leading-relaxed">
-                هل أنت متأكد من رغبتك في حذف الملف <span className="text-slate-900">"{confirmingDelete.name}"</span>؟ لا يمكن التراجع عن هذه العملية.
-              </p>
-              
-              <div className="grid grid-cols-2 gap-3">
-                <button 
-                  onClick={cancelDelete}
-                  className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-xs transition-all"
-                >
-                  إلغاء
-                </button>
-                <button 
-                  onClick={confirmDelete}
-                  className="px-6 py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-xs shadow-lg shadow-rose-100 transition-all"
-                >
-                  نعم، احذف الملف
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Edit Recommendation Modal */}
       <AnimatePresence>
@@ -977,12 +677,21 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">الجهة المنفذة</label>
                     <select 
                       className="w-full bg-slate-50 border-none rounded-2xl text-sm focus:ring-4 focus:ring-blue-100 py-4 font-bold text-slate-900"
-                      value={editingAction.executingEntity || ''}
-                      onChange={(e) => setEditingAction({...editingAction, executingEntity: e.target.value, assignee: ''})}
+                      value={editingAction.executingEntityId || ''}
+                      onChange={(e) => {
+                        const org = orgEntities.find(entity => entity.id === e.target.value);
+                        setEditingAction({
+                          ...editingAction,
+                          executingEntityId: e.target.value,
+                          executingEntity: org?.name ?? '',
+                          assignee: '',
+                          assigneeId: '',
+                        });
+                      }}
                     >
                       <option value="">اختر الجهة...</option>
-                      {initialOrgChart.map(entity => (
-                        <option key={entity.id} value={entity.name}>{entity.name}</option>
+                      {orgEntities.map(entity => (
+                        <option key={entity.id} value={entity.id}>{entity.name}</option>
                       ))}
                     </select>
                   </div>
@@ -990,13 +699,20 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">المسؤول عن التنفيذ</label>
                     <select 
                       className="w-full bg-slate-50 border-none rounded-2xl text-sm focus:ring-4 focus:ring-blue-100 py-4 font-bold text-slate-900"
-                      value={editingAction.assignee || ''}
-                      onChange={(e) => setEditingAction({...editingAction, assignee: e.target.value})}
-                      disabled={!editingAction.executingEntity}
+                      value={editingAction.assigneeId || ''}
+                      onChange={(e) => {
+                        const employee = employees.find(item => item.id === e.target.value);
+                        setEditingAction({
+                          ...editingAction,
+                          assigneeId: e.target.value,
+                          assignee: employee?.name ?? '',
+                        });
+                      }}
+                      disabled={!editingAction.executingEntityId}
                     >
                       <option value="">اختر الموظف...</option>
-                      {initialOrgChart.find(e => e.name === editingAction.executingEntity)?.members.map(member => (
-                        <option key={member} value={member}>{member}</option>
+                      {employees.map(employee => (
+                        <option key={employee.id} value={employee.id}>{employee.name}</option>
                       ))}
                     </select>
                   </div>
@@ -1005,12 +721,23 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">المسؤول عن المتابعة</label>
-                    <input 
-                      type="text" 
+                    <select 
                       className="w-full bg-slate-50 border-none rounded-2xl text-sm focus:ring-4 focus:ring-blue-100 py-4 font-bold text-slate-900"
-                      value={editingAction.followUpPerson || ''}
-                      onChange={(e) => setEditingAction({...editingAction, followUpPerson: e.target.value})}
-                    />
+                      value={editingAction.followUpId || ''}
+                      onChange={(e) => {
+                        const employee = employees.find(item => item.id === e.target.value);
+                        setEditingAction({
+                          ...editingAction,
+                          followUpId: e.target.value,
+                          followUpPerson: employee?.name ?? '',
+                        });
+                      }}
+                    >
+                      <option value="">اختر الموظف...</option>
+                      {employees.map(employee => (
+                        <option key={employee.id} value={employee.id}>{employee.name}</option>
+                      ))}
+                    </select>
                   </div>
                   <div className="space-y-2">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">تاريخ الاستحقاق</label>
@@ -1313,25 +1040,14 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({ meeting, onBack, o
             {/* Signatures */}
             {meetingSignatures && meetingSignatures.length > 0 && (
               <div className="pt-16 mt-8 border-t-[3px] border-slate-200 flex justify-around items-start text-center">
-                {meetingSignatures.map(sig => {
-                  const isApproved = approvals[sig.id]?.approved;
-                  return (
-                    <div key={sig.id} className="flex-1 px-4 relative">
-                      <div className="text-base font-bold text-slate-900 mb-8">{sig.role}</div>
-                      {isApproved && (
-                        <div className="absolute top-8 left-1/2 -translate-x-1/2 flex flex-col items-center">
-                          <div className="border-2 border-emerald-500 text-emerald-600 px-3 py-1 rounded-lg text-[10px] font-black transform -rotate-12 bg-white">
-                            معتمد إلكترونياً
-                          </div>
-                          <div className="text-[10px] text-emerald-600 mt-1">{approvals[sig.id].date}</div>
-                        </div>
-                      )}
-                      <div className={`text-sm font-bold text-slate-600 border-t ${isApproved ? 'border-solid border-slate-800' : 'border-dashed border-slate-400'} pt-2 mx-8`}>
-                        {sig.name}
-                      </div>
+                {meetingSignatures.map(sig => (
+                  <div key={sig.id} className="flex-1 px-4 relative">
+                    <div className="text-base font-bold text-slate-900 mb-8">{sig.role}</div>
+                    <div className="text-sm font-bold text-slate-600 border-t border-dashed border-slate-400 pt-2 mx-8">
+                      {sig.name}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
           </div>

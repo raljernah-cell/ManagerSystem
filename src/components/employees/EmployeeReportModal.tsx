@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { X, Printer, Download, User, Calendar, Award, CheckSquare, ShieldCheck, MapPin, Mail, Phone, FileText } from 'lucide-react';
+import { X, Printer, Download, User, FileText } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Employee } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
@@ -212,11 +212,7 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({ employ
               </div>
               <div className="flex justify-center items-center">
                 <div className="w-32 h-32 rounded-2xl border-4 border-slate-50 shadow-md overflow-hidden bg-slate-100 flex items-center justify-center">
-                  {employee.photo ? (
-                    <img src={employee.photo} alt={employee.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <User className="w-16 h-16 text-slate-300" />
-                  )}
+                  <User className="w-16 h-16 text-slate-300" />
                 </div>
               </div>
             </div>

@@ -8,14 +8,15 @@ interface MeetingAgendaProps {
   newAgenda: { title: string; duration: number; presenter: string };
   setNewAgenda: React.Dispatch<React.SetStateAction<{ title: string; duration: number; presenter: string }>>;
   addAgendaItem: () => void;
+  removeAgendaItem: (id: string) => void;
 }
 
 export const MeetingAgenda: React.FC<MeetingAgendaProps> = ({
   agenda,
-  setAgenda,
   newAgenda,
   setNewAgenda,
-  addAgendaItem
+  addAgendaItem,
+  removeAgendaItem
 }) => {
   return (
     <div className="space-y-6">
@@ -82,7 +83,7 @@ export const MeetingAgenda: React.FC<MeetingAgendaProps> = ({
               </div>
             </div>
             <button 
-              onClick={() => setAgenda(agenda.filter(a => a.id !== item.id))}
+              onClick={() => removeAgendaItem(item.id)}
               className="opacity-0 group-hover:opacity-100 p-2 text-rose-500 hover:bg-rose-50 rounded-lg transition-all"
             >
               <Trash2 className="w-4 h-4" />

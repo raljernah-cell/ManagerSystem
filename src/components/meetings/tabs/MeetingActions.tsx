@@ -1,7 +1,7 @@
 import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { Meeting, MeetingActionItem, MeetingActionStatus, MeetingPriorityStatus, Task } from '../../../types';
-import { initialOrgChart } from '../../../data';
+import { MeetingActionItem, MeetingActionStatus, MeetingPriorityStatus, Task } from '../../../types';
+import { useEmployees, useOrgEntities } from '../../../api/reference';
 
 interface MeetingActionsProps {
   actionItems: MeetingActionItem[];
@@ -9,6 +9,7 @@ interface MeetingActionsProps {
   newAction: any;
   setNewAction: React.Dispatch<React.SetStateAction<any>>;
   addActionItem: () => void;
+  removeActionItem: (id: string) => void;
   meetingPriorityStatuses: MeetingPriorityStatus[];
   meetingActionStatuses: MeetingActionStatus[];
   setSelectedTaskAction: (task: Task) => void;
@@ -22,12 +23,16 @@ export const MeetingActions: React.FC<MeetingActionsProps> = ({
   newAction,
   setNewAction,
   addActionItem,
+  removeActionItem,
   meetingPriorityStatuses,
   meetingActionStatuses,
   setSelectedTaskAction,
   mapActionToTask,
   calculateDelay
 }) => {
+  const { departments } = useOrgEntities();
+  const { employees } = useEmployees();
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -50,12 +55,21 @@ export const MeetingActions: React.FC<MeetingActionsProps> = ({
             <label className="text-[10px] font-black text-slate-400 uppercase">الجهة المنفذة (الهيكل التنظيمي)</label>
             <select 
               className="w-full bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 py-3"
-              value={newAction.executingEntity || ''}
-              onChange={(e) => setNewAction({...newAction, executingEntity: e.target.value, assignee: ''})}
+              value={newAction.executingEntityId || ''}
+              onChange={(e) => {
+                const org = departments.find(item => item.id === e.target.value);
+                setNewAction({
+                  ...newAction,
+                  executingEntityId: e.target.value,
+                  executingEntity: org?.name ?? '',
+                  assignee: '',
+                  assigneeId: '',
+                });
+              }}
             >
               <option value="">اختر الجهة...</option>
-              {initialOrgChart.map(entity => (
-                <option key={entity.id} value={entity.name}>{entity.name}</option>
+              {departments.map(entity => (
+                <option key={entity.id} value={entity.id}>{entity.name}</option>
               ))}
             </select>
           </div>
@@ -63,25 +77,42 @@ export const MeetingActions: React.FC<MeetingActionsProps> = ({
             <label className="text-[10px] font-black text-slate-400 uppercase">المسؤول عن التنفيذ (موظف الجهة)</label>
             <select 
               className="w-full bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 py-3"
-              value={newAction.assignee || ''}
-              onChange={(e) => setNewAction({...newAction, assignee: e.target.value})}
-              disabled={!newAction.executingEntity}
+              value={newAction.assigneeId || ''}
+              onChange={(e) => {
+                const employee = employees.find(item => item.id === e.target.value);
+                setNewAction({
+                  ...newAction,
+                  assigneeId: e.target.value,
+                  assignee: employee?.name ?? '',
+                });
+              }}
+              disabled={!newAction.executingEntityId}
             >
               <option value="">اختر الموظف...</option>
-              {initialOrgChart.find(e => e.name === newAction.executingEntity)?.members.map(member => (
-                <option key={member} value={member}>{member}</option>
+              {employees.map(employee => (
+                <option key={employee.id} value={employee.id}>{employee.name}</option>
               ))}
             </select>
           </div>
           <div className="space-y-1">
             <label className="text-[10px] font-black text-slate-400 uppercase">المسؤول عن المتابعة</label>
-            <input 
-              type="text" 
-              className="w-full bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 py-3 px-4"
-              placeholder="الاسم..."
-              value={newAction.followUpPerson || ''}
-              onChange={(e) => setNewAction({...newAction, followUpPerson: e.target.value})}
-            />
+            <select 
+              className="w-full bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 py-3"
+              value={newAction.followUpId || ''}
+              onChange={(e) => {
+                const employee = employees.find(item => item.id === e.target.value);
+                setNewAction({
+                  ...newAction,
+                  followUpId: e.target.value,
+                  followUpPerson: employee?.name ?? '',
+                });
+              }}
+            >
+              <option value="">اختر الموظف...</option>
+              {employees.map(employee => (
+                <option key={employee.id} value={employee.id}>{employee.name}</option>
+              ))}
+            </select>
           </div>
         </div>
         
@@ -248,7 +279,7 @@ export const MeetingActions: React.FC<MeetingActionsProps> = ({
                   <button 
                     onClick={(e) => {
                       e.stopPropagation();
-                      setActionItems(actionItems.filter(a => a.id !== action.id));
+                      removeActionItem(action.id);
                     }}
                     className="text-slate-300 hover:text-rose-500 p-2 rounded-lg hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100"
                   >

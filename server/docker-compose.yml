@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: shifa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shifa
+      POSTGRES_PASSWORD: shifa_strong_password
+      POSTGRES_DB: shifa_hims
+      # Arabic-safe collation for ORDER BY on names
+      LANG: ar_SA.utf8
+    ports:
+      # Bind to all interfaces so DB clients on the LAN can connect.
+      # Restrict to "127.0.0.1:5432:5432" if only the API host should reach it.
+      - "0.0.0.0:5432:5432"
+    volumes:
+      - shifa_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shifa -d shifa_hims"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: .
+    container_name: shifa-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://shifa:shifa_strong_password@postgres:5432/shifa_hims?schema=public
+      HOST: 0.0.0.0
+      PORT: 4000
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
+    ports:
+      - "0.0.0.0:4000:4000"
+    command: sh -c "npx prisma migrate deploy && node dist/main.js"
+
+volumes:
+  shifa_pgdata:

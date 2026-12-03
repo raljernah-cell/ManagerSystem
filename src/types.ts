@@ -65,6 +65,8 @@ export interface TaskStatus {
   id: string;
   label: string;
   color: string;
+  /** Meaning of the status (todo, in_progress, completed, closed…), from `lookup_items.metadata`. */
+  phase?: string;
 }
 
 export interface TaskType {
@@ -168,6 +170,10 @@ export interface EmployeeAssessment {
 
 export interface Employee {
   id: string;
+  /** Server `employee_code`; the row id is a UUID. */
+  employeeCode?: string;
+  /** Foreign key to `org_entities`, needed when saving. */
+  orgEntityId?: string;
   name: string;
   role: string;
   jobTitle: string;
@@ -175,7 +181,6 @@ export interface Employee {
   email: string;
   phone: string;
   address?: string;
-  photo?: string;
   status: 'active' | 'on_leave' | 'inactive';
   documents?: EmployeeDocument[];
   assessments?: EmployeeAssessment[];
@@ -183,6 +188,8 @@ export interface Employee {
 
 export interface Task {
   id: string;
+  /** Human-readable code derived from the server id (e.g. TSK-3F9A21). */
+  reference?: string;
   title: string;
   description?: string;
   type: string;
@@ -214,6 +221,10 @@ export interface Correspondence {
   typeId: string;
   priorityId: string;
   statusId: string;
+  /** Lookup `code` values, used by folder/stat comparisons instead of UUIDs. */
+  typeCode?: string;
+  priorityCode?: string;
+  statusCode?: string;
   confidentialityId?: string;
   attachments?: Attachment[];
   tags?: string[];
@@ -248,18 +259,21 @@ export interface CorrespondenceType {
   label: string;
   color: string;
   icon: string;
+  code?: string;
 }
 
 export interface CorrespondencePriority {
   id: string;
   label: string;
   color: string;
+  code?: string;
 }
 
 export interface CorrespondenceStatus {
   id: string;
   label: string;
   color: string;
+  code?: string;
 }
 
 export interface CorrespondenceFolder {
@@ -313,6 +327,8 @@ export interface Risk {
   description: string;
   categoryId: string;
   statusId: string;
+  /** Owning org entity uuid (required by the API). */
+  orgEntityId?: string;
   rootCause?: string;
   linkedAsset?: string;
   creationDate: string;
@@ -346,18 +362,22 @@ export interface MeetingRoom {
   id: string;
   name: string;
   capacity: number;
+  location?: string;
 }
 
 export interface MeetingType {
   id: string;
   label: string;
   color: string;
+  code?: string;
 }
 
 export interface MeetingStatus {
-  id: 'scheduled' | 'ongoing' | 'completed' | 'cancelled';
+  /** Lookup `code`: the API stores the meeting status as that code string. */
+  id: string;
   label: string;
   color: string;
+  code?: string;
 }
 
 export interface MeetingAttendee {
@@ -365,6 +385,8 @@ export interface MeetingAttendee {
   name: string;
   role: string;
   department: string;
+  /** Org entity uuid the department label came from (persisted by the API). */
+  departmentId?: string;
   isPresent: boolean;
   isRequired: boolean;
 }
@@ -380,10 +402,13 @@ export interface MeetingActionItem {
   id: string;
   task: string;
   assignee: string;
+  assigneeId?: string;
   dueDate: string;
   status: string;
   executingEntity?: string;
+  executingEntityId?: string;
   followUpPerson?: string;
+  followUpId?: string;
   progress?: number;
   actualCompletionDate?: string;
   priority?: string;
@@ -412,6 +437,8 @@ export interface Meeting {
   startTime: string;
   endTime: string;
   organizer: string;
+  /** Derived from `room.name` + `room.location` for display. */
+  location?: string;
   attendees: MeetingAttendee[];
   agenda: MeetingAgendaItem[];
   minutes?: string; 

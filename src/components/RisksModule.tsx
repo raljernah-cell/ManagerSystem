@@ -1,129 +1,13 @@
-import React, { useState } from 'react';
-import { Risk, RiskCategory, RiskStatus, RiskTreatmentStrategy } from '../types';
-import { useSettings } from '../context/SettingsContext';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Risk } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { AlertTriangle, Filter, Plus, ShieldAlert, Activity, ArrowDownLeft, Target, Settings, ChevronDown, CheckCircle2, Download, FileText, FileSpreadsheet, Maximize2 } from 'lucide-react';
+import { Filter, Plus, ShieldAlert, Activity, Target, CheckCircle2, FileText, FileSpreadsheet, Maximize2 } from 'lucide-react';
 import { RiskForm } from './RiskForm';
 import { RiskDetailModal } from './RiskDetailModal';
 import { RiskPrintView } from './RiskPrintView';
 import * as XLSX from 'xlsx';
-import { useFirestoreCollection } from '../hooks/useFirestoreCollection';
-
-const initialRisks: Risk[] = [
-  { 
-    id: 'RSK-001', 
-    title: 'نقص في الكوادر التمريضية',
-    description: 'نقص في الكوادر التمريضية في العناية المركزة خلال الإجازات',
-    categoryId: 'operational',
-    statusId: 'treated',
-    rootCause: 'تداخل الإجازات السنوية مع زيادة موسمية في الحالات المرضية',
-    linkedAsset: 'قسم العناية المركزة',
-    creationDate: '2024-01-15',
-    inherentProbability: 4, 
-    inherentImpact: 5, 
-    inherentLevel: 'critical', 
-    treatmentStrategyId: 'mitigate',
-    mitigation: 'تفعيل خطة الاستدعاء واعتماد العمل الإضافي مسبقاً',
-    actionOwner: 'إدارة التمريض',
-    dueDate: '2024-12-31',
-    residualProbability: 2,
-    residualImpact: 4,
-    residualLevel: 'medium',
-    kri: 'نسبة الممرضين للمرضى في العناية (1:1)',
-    treatmentPlans: [
-      {
-        id: 'TP-001',
-        strategyId: 'mitigate',
-        description: 'تفعيل خطة الاستدعاء واعتماد العمل الإضافي مسبقاً',
-        owner: 'إدارة التمريض',
-        startDate: '2024-01-20',
-        endDate: '2024-12-31',
-        resources: 'ميزانية عمل إضافي 50,000 ريال',
-        completionPercentage: 100,
-        status: 'completed'
-      }
-    ],
-    auditTrail: [
-      { id: 'LOG-001', action: 'إنشاء الخطر', user: 'أحمد الإداري', date: '2024-01-15', details: 'تم تسجيل الخطر مبدئياً بمستوى حرج' },
-      { id: 'LOG-002', action: 'اعتماد خطة المعالجة', user: 'مدير التمريض', date: '2024-01-20' },
-      { id: 'LOG-003', action: 'تغيير الحالة إلى "معالج"', user: 'أحمد الإداري', date: '2024-02-15' }
-    ]
-  },
-  { 
-    id: 'RSK-002', 
-    title: 'تعطل نظام المعلومات الصحي',
-    description: 'تعطل نظام المعلومات الصحي HIS لعدة ساعات',
-    categoryId: 'cybersecurity',
-    statusId: 'assessed',
-    rootCause: 'تقادم في بعض خوادم الشبكة المحلية وضعف في خطط الاستمرارية',
-    linkedAsset: 'مركز البيانات',
-    creationDate: '2024-03-10',
-    inherentProbability: 3, 
-    inherentImpact: 5, 
-    inherentLevel: 'high', 
-    treatmentStrategyId: 'mitigate',
-    mitigation: 'صيانة دورية للخوادم وتدريب الموظفين على إجراءات وقت التوقف (Downtime Procedures)',
-    actionOwner: 'إدارة تقنية المعلومات',
-    dueDate: '2024-08-30',
-    residualProbability: 2,
-    residualImpact: 3,
-    residualLevel: 'medium',
-    kri: 'وقت توقف النظام (Uptime > 99.9%)',
-    treatmentPlans: [
-      {
-        id: 'TP-002',
-        strategyId: 'mitigate',
-        description: 'ترقية الخوادم المتقادمة',
-        owner: 'إدارة تقنية المعلومات',
-        startDate: '2024-04-01',
-        endDate: '2024-08-30',
-        resources: '200,000 ريال',
-        completionPercentage: 40,
-        status: 'in_progress'
-      }
-    ],
-    auditTrail: [
-      { id: 'LOG-004', action: 'إنشاء الخطر', user: 'فريق تقنية المعلومات', date: '2024-03-10' }
-    ]
-  },
-  { 
-    id: 'RSK-003', 
-    title: 'انقطاع الإمدادات الطبية',
-    description: 'تأخر توريد الأدوية الحيوية من الموردين',
-    categoryId: 'financial',
-    statusId: 'monitored',
-    rootCause: 'اضطرابات في سلاسل الإمداد العالمية وتأخر في إجراءات الترسية',
-    linkedAsset: 'المستودع الطبي',
-    creationDate: '2024-05-05',
-    inherentProbability: 3, 
-    inherentImpact: 4, 
-    inherentLevel: 'high', 
-    treatmentStrategyId: 'transfer',
-    mitigation: 'تنويع الموردين وزيادة المخزون الاستراتيجي وفرض غرامات تأخير',
-    actionOwner: 'إدارة المشتريات',
-    dueDate: '2024-09-15',
-    residualProbability: 2,
-    residualImpact: 2,
-    residualLevel: 'low',
-    kri: 'معدل دوران المخزون للأدوية الحيوية',
-    treatmentPlans: [
-      {
-        id: 'TP-003',
-        strategyId: 'transfer',
-        description: 'التعاقد مع موردين احتياطيين محليين',
-        owner: 'إدارة المشتريات',
-        startDate: '2024-06-01',
-        endDate: '2024-09-15',
-        resources: 'ميزانية المشتريات',
-        completionPercentage: 10,
-        status: 'pending'
-      }
-    ],
-    auditTrail: [
-      { id: 'LOG-005', action: 'إنشاء الخطر', user: 'مدير المشتريات', date: '2024-05-05' }
-    ]
-  },
-];
+import { ApiError } from '../api/client';
+import { createRisk, loadRisks, updateRiskPlan, useRiskLookups } from '../api/risks';
 
 const levelColors = {
   low: 'bg-emerald-50 text-emerald-600 border-emerald-200',
@@ -140,12 +24,56 @@ const levelLabels = {
 };
 
 export const RisksModule: React.FC = () => {
-  const { riskCategories, riskStatuses, riskTreatmentStrategies } = useSettings();
-  const { hasPermission, getDataScope, currentUser } = useAuth();
+  const {
+    categories: riskCategories,
+    statuses: riskStatuses,
+    strategies: riskTreatmentStrategies,
+  } = useRiskLookups();
+  const { hasPermission, currentUser } = useAuth();
   const [activeTab, setActiveTab] = useState<'register' | 'heatmap' | 'dashboard'>('register');
-  const { data: risks, updateData: setRisks, isLoading } = useFirestoreCollection<Risk>('risks', initialRisks);
+  const [risks, setRisks] = useState<Risk[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedRisk, setSelectedRisk] = useState<Risk | null>(null);
+
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      setRisks(await loadRisks());
+      setError(null);
+    } catch (loadError) {
+      setError(loadError instanceof ApiError ? loadError.message : 'تعذر تحميل سجل المخاطر.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const toPayload = (risk: Risk) => ({
+    title: risk.title.trim(),
+    description: risk.description.trim(),
+    categoryId: risk.categoryId,
+    statusId: risk.statusId,
+    orgEntityId: risk.orgEntityId || currentUser?.orgId || '',
+    ownerEmployeeId: null,
+    rootCause: risk.rootCause || null,
+    linkedAsset: risk.linkedAsset || null,
+    inherentProbability: risk.inherentProbability,
+    inherentImpact: risk.inherentImpact,
+    inherentLevel: risk.inherentLevel,
+    residualProbability: risk.residualProbability,
+    residualImpact: risk.residualImpact,
+    residualLevel: risk.residualLevel,
+    treatmentStrategyId: risk.treatmentStrategyId || null,
+    mitigation: risk.mitigation || null,
+    dueDate: risk.dueDate || null,
+    kri: risk.kri || null,
+    notes: risk.notes || null,
+  });
 
   // Filters state
   const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -160,25 +88,32 @@ export const RisksModule: React.FC = () => {
   const getStatusColor = (id: string) => riskStatuses.find(s => s.id === id)?.color || '#94a3b8';
   const getStrategyLabel = (id: string) => riskTreatmentStrategies.find(s => s.id === id)?.label || id;
 
-  const handleSaveRisk = (newRisk: Risk) => {
-    // Add create audit log
-    const riskWithLog = {
-      ...newRisk,
-      auditTrail: [{
-        id: `LOG-${Date.now()}`,
-        action: 'إنشاء الخطر',
-        user: 'المستخدم الحالي',
-        date: new Date().toISOString().split('T')[0],
-        details: `تم إنشاء الخطر بمستوى متأصل ${levelLabels[newRisk.inherentLevel]}`
-      }]
-    };
-    setRisks([riskWithLog, ...risks]);
-    setIsFormOpen(false);
+  const handleSaveRisk = async (newRisk: Risk) => {
+    try {
+      const created = await createRisk(toPayload(newRisk));
+      setRisks(prev => [created, ...prev]);
+      setIsFormOpen(false);
+    } catch (saveError) {
+      setError(saveError instanceof ApiError ? saveError.message : 'تعذر حفظ الخطر.');
+    }
   };
 
-  const handleUpdateRisk = (updatedRisk: Risk) => {
-    setRisks(risks.map(r => r.id === updatedRisk.id ? updatedRisk : r));
-    setSelectedRisk(updatedRisk);
+  const handlePlanProgress = async (riskId: string, planId: string, percentage: number) => {
+    const status: 'pending' | 'in_progress' | 'completed' =
+      percentage >= 100 ? 'completed' : percentage > 0 ? 'in_progress' : 'pending';
+    try {
+      await updateRiskPlan(riskId, planId, { completionPercentage: percentage, status });
+      const apply = (risk: Risk): Risk => ({
+        ...risk,
+        treatmentPlans: (risk.treatmentPlans ?? []).map(plan =>
+          plan.id === planId ? { ...plan, completionPercentage: percentage, status } : plan,
+        ),
+      });
+      setRisks(prev => prev.map(r => (r.id === riskId ? apply(r) : r)));
+      setSelectedRisk(prev => (prev && prev.id === riskId ? apply(prev) : prev));
+    } catch (planError) {
+      setError(planError instanceof ApiError ? planError.message : 'تعذر حفظ نسبة إنجاز الخطة.');
+    }
   };
 
   const handleExportPDF = () => {
@@ -224,11 +159,6 @@ export const RisksModule: React.FC = () => {
   };
 
   const filteredRisks = risks.filter(risk => {
-    const scope = getDataScope('risks');
-    // Simplified logic: for 'own' or 'department', only show risks assigned to them or their department
-    if (scope === 'own' && risk.owner !== currentUser?.name) return false;
-    if (scope === 'department' && risk.owner !== currentUser?.name && risk.department !== currentUser?.department) return false;
-
     const matchesSearch = risk.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
                           risk.id.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCategory = filterCategory === 'all' || risk.categoryId === filterCategory;
@@ -356,6 +286,12 @@ export const RisksModule: React.FC = () => {
             )}
           </div>
         </div>
+
+        {error && (
+          <div className="mb-6 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700">
+            {error}
+          </div>
+        )}
 
         {/* Filter Panel */}
         {isFilterOpen && (
@@ -627,8 +563,11 @@ export const RisksModule: React.FC = () => {
       {selectedRisk && (
         <RiskDetailModal
           risk={selectedRisk}
+          categories={riskCategories}
+          statuses={riskStatuses}
+          strategies={riskTreatmentStrategies}
           onClose={() => setSelectedRisk(null)}
-          onUpdate={handleUpdateRisk}
+          onPlanProgress={handlePlanProgress}
         />
       )}
       </div>

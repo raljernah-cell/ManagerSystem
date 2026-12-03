@@ -1,0 +1,42 @@
+{
+  "name": "shifa-hims-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SHIFA ERP / HIMS - PostgreSQL backend (NestJS modular monolith, REST API v1)",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.seed.json",
+    "start": "node dist/main.js",
+    "dev": "tsx watch src/main.ts",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.seed.json",
+    "typecheck:seed": "tsc -p tsconfig.seed.json",
+    "test:smoke": "tsx scripts/smoke.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "^10.4.15",
+    "@nestjs/core": "^10.4.15",
+    "@nestjs/jwt": "^10.2.0",
+    "@nestjs/platform-express": "^10.4.15",
+    "@prisma/client": "^5.22.0",
+    "bcryptjs": "^2.4.3",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.1",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.2.3",
+    "helmet": "^8.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cookie-parser": "^1.4.8",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "embedded-postgres": "^17.5.0-beta.15",
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2",
+    "typescript": "~5.8.2"
+  }
+}

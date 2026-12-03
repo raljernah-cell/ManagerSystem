@@ -2,16 +2,11 @@ import React, { useState, useRef } from 'react';
 import { 
   X, 
   Printer, 
-  Download, 
   Reply, 
   Forward, 
   Archive, 
   Trash2, 
   MoreHorizontal,
-  User,
-  Calendar,
-  Hash,
-  Paperclip,
   Share2,
   ShieldCheck,
   QrCode,
@@ -20,23 +15,20 @@ import {
   MessageSquare,
   Clock,
   PenTool,
-  Check,
-  FileText
+  Check
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import { Correspondence, CorrespondenceType, CorrespondencePriority } from '../../types';
+import { Correspondence, CorrespondencePriority, CorrespondenceConfidentiality } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
-import { SignatureModal } from './SignatureModal';
 
 interface CorrespondenceDetailProps {
   item: Correspondence;
   onClose: () => void;
   onArchive: (id: string) => void;
   onDelete: (id: string) => void;
-  onUpdate: (item: Correspondence) => void;
-  types: CorrespondenceType[];
   priorities: CorrespondencePriority[];
+  confidentialities: CorrespondenceConfidentiality[];
 }
 
 export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({ 
@@ -44,18 +36,15 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
   onClose, 
   onArchive, 
   onDelete,
-  onUpdate,
-  types,
-  priorities
+  priorities,
+  confidentialities
 }) => {
-  const { facilityName, countryName, logo, correspondenceConfidentialities } = useSettings();
-  const [isSigning, setIsSigning] = useState(false);
+  const { facilityName, countryName, logo } = useSettings();
   const [isExporting, setIsExporting] = useState(false);
   const letterRef = useRef<HTMLDivElement>(null);
   
-  const type = types.find(t => t.id === item.typeId);
   const priority = priorities.find(p => p.id === item.priorityId);
-  const confidentiality = correspondenceConfidentialities.find(c => c.id === item.confidentialityId);
+  const confidentiality = confidentialities.find(c => c.id === item.confidentialityId);
 
   const exportPDF = async () => {
     if (!letterRef.current) return;
@@ -93,21 +82,6 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
       
       pdf.addImage(dataUrl, 'PNG', 0, 0, pdfWidth, pdfHeight, undefined, 'FAST');
       pdf.save(`DOC_${item.serialNumber}_${new Date().getTime()}.pdf`);
-      
-      // Update history to record the export
-      const updatedHistory = [
-        ...(item.history || []),
-        { 
-          action: 'تصدير الوثيقة بصيغة PDF وحفظها في الأرشيف الرقمي', 
-          user: 'مدير النظام', 
-          date: new Date().toLocaleString('ar-SA') 
-        }
-      ];
-      
-      onUpdate({
-        ...item,
-        history: updatedHistory
-      });
     } catch (error) {
       console.error('PDF Export Error:', error);
     } finally {
@@ -163,7 +137,7 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
         <div ref={letterRef} className="print-container bg-[#fcfcf9] shadow-[0_20px_50px_rgba(0,0,0,0.1)] border border-[#e2e8f0] rounded-none w-full max-w-[210mm] min-h-[297mm] mx-auto p-[25mm] flex flex-col relative overflow-hidden print:p-[15mm] print:shadow-none print:border-none print:bg-white">
           
           {/* Watermark for Priorities */}
-          {priority && priority.id !== 'normal' && (
+          {priority && priority.code !== 'normal' && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.04] rotate-[-45deg] select-none">
               <span className="text-[140px] font-black uppercase whitespace-nowrap border-[20px] px-20" style={{ color: priority.color, borderColor: priority.color }}>
                 {priority.label}
@@ -229,7 +203,7 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
           {/* Recipient Block */}
           <div className="mb-12 text-right flex justify-between items-start">
             <div>
-              <p className="text-lg font-black text-[#0f172a] mb-2">سعادة / {item.receiver}</p>
+              <p className="text-lg font-black text-[#0f172a] mb-2">سعادة / {item.receiver || item.receiverDepartment || '—'}</p>
               <p className="text-base font-bold text-[#475569]">{item.receiverDepartment}</p>
               <p className="text-base font-black text-[#0f172a] mt-6 border-b-2 border-[#0f172a] inline-block">المحترم ،،</p>
             </div>
@@ -278,7 +252,7 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
 
             <div className="text-center space-y-4">
               <div>
-                <p className="text-lg font-black text-[#0f172a] mb-1">{item.sender}</p>
+                <p className="text-lg font-black text-[#0f172a] mb-1">{item.sender || '—'}</p>
                 <p className="text-sm font-bold text-[#64748b]">{item.senderDepartment}</p>
               </div>
               
@@ -294,13 +268,10 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <button 
-                    onClick={() => setIsSigning(true)}
-                    className="flex flex-col items-center gap-2 text-[#cbd5e1] hover:text-[#2563eb] transition-all group active:scale-95 no-print"
-                  >
-                    <PenTool className="w-7 h-7 group-hover:rotate-12 transition-transform" />
-                    <span className="text-[10px] font-black uppercase tracking-widest">Awaiting Signature</span>
-                  </button>
+                  <div className="flex flex-col items-center gap-2 text-[#cbd5e1] no-print">
+                    <PenTool className="w-7 h-7" />
+                    <span className="text-[10px] font-black uppercase tracking-widest">لا يوجد توقيع رقمي محفوظ</span>
+                  </div>
                 )}
               </div>
             </div>
@@ -432,53 +403,6 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
         </div>
       </div>
       
-      {isSigning && (
-        <SignatureModal 
-          onClose={() => setIsSigning(false)}
-          onSave={(data) => {
-            const { signature, directive, referrals } = data;
-            
-            const updatedHistory = [
-              ...(item.history || []),
-              { 
-                action: 'اعتماد المراسلة رسمياً', 
-                user: 'مدير النظام', 
-                date: new Date().toLocaleString('ar-SA'),
-                signature 
-              }
-            ];
-
-            if (referrals && referrals.length > 0) {
-              updatedHistory.push({
-                action: `إحالة المراسلة إلى: ${referrals.join('، ')}`,
-                user: 'مدير النظام',
-                date: new Date().toLocaleString('ar-SA')
-              });
-            }
-
-            const updatedDirectives = [...(item.directives || [])];
-            if (directive) {
-              updatedDirectives.push({
-                user: 'مدير النظام',
-                text: directive,
-                date: new Date().toLocaleString('ar-SA')
-              });
-            }
-
-            const updatedDistribution = Array.from(new Set([...(item.distributionList || []), ...(referrals || [])]));
-
-            onUpdate({
-              ...item,
-              signatureImage: signature,
-              history: updatedHistory,
-              directives: updatedDirectives,
-              distributionList: updatedDistribution,
-              statusId: 'signed'
-            });
-            setIsSigning(false);
-          }}
-        />
-      )}
     </div>
   );
 };
