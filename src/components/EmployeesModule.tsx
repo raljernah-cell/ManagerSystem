@@ -170,8 +170,8 @@ export const EmployeesModule: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  // Documents/assessments are still client-side (no server storage yet); keep
-  // them in memory for this session without touching the employee row.
+  // The slide-over writes documents/assessments to the API and mirrors the
+  // fresh rows here so the report modals show them without another request.
   const handleUpdateEmployee = (updatedEmployee: Employee) => {
     setEmployees(employees.map(emp => emp.id === updatedEmployee.id ? updatedEmployee : emp));
     setSelectedEmployee(updatedEmployee);

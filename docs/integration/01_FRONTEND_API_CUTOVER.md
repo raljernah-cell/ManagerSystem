@@ -1,5 +1,7 @@
 # 01 — ربط واجهة React بـ PostgreSQL: المصادقة والمهام كنموذج أول
 
+> **خطة العمل الحيّة وما تبقّى بأولويات ومعايير إغلاق: [`02_REMAINING_PLAN.md`](./02_REMAINING_PLAN.md).** هذا المستند سجل ترحيل، وليس خطة.
+>
 > الحالة: **كل الوحدات تعمل على PostgreSQL عبر REST API، وأُزيل Firebase بالكامل** (لا استيرادات، ولا حزمة `firebase` في `package.json`، ولا `firebase-applet-config.json`/`firestore.rules`). هذا المستند يوثّق الترحيل وما تبقّى من عمل وظيفي.
 
 ---
@@ -59,8 +61,8 @@
 | `DepartmentsModule` | **منجَز** — يقرأ ويكتب عبر `/org-entities` (قسم 3.12) |
 | `EmployeesModule` | **منجَز** — يقرأ `GET /employees` ويكتب `POST/PATCH`، ونطاق البيانات يطبّقه الخادم بدل ترشيح العميل |
 | `CreateEmployeeModal` | **منجَز** — الإدارات من `useOrgEntities()`، ويحفظ `orgEntityId` (مفتاح أجنبي) بدل اسم نصي |
-| `EmployeeDetailSlideOver` | يقرأ الصف من القائمة؛ **المستندات والتقييمات** تُحفظ في الجلسة فقط (لا جدول خادم لها بعد) |
-| الناقص | `documents` و`assessments` و`photo` تحتاج ربطاً بمخزن الملفات؛ صورة الموظف معطّلة في النموذج حالياً بدل حفظها في الذاكرة بصمت |
+| `EmployeeDetailSlideOver` | **منجَز** — الوثائق والتقييمات تُقرأ وتُكتب عبر `/employees/:id/documents` و`/employees/:id/assessments` (قسم 3.14) |
+| الناقص | `photo` تحتاج ربطاً بمخزن الملفات؛ صورة الموظف معطّلة في النموذج حالياً بدل حفظها في الذاكرة بصمت |
 
 **ملاحظات الترحيل:**
 
@@ -112,7 +114,7 @@
 - **تعديل وحذف:** سجلات الجودة وخطط العمل تُعدَّل عبر `PATCH /quality/records/:id` و`PATCH /quality/plans/:id` وتُحذف عبر `DELETE` بنفس المسار؛ الواجهة تُخفي الأزرار وفق `hasPermission('quality','edit'|'delete')` وتستخدم معرّف الخادم المحفوظ لكل صف.
 - **المزامنة لا تحجب العرض:** إنشاء السجل المرجعي محاولة أفضل-جهد؛ فشل `POST /quality/registries` (403 لمستخدم بلا صلاحية إنشاء، أو رفض schema) يُتجاهل لذلك السجل فقط، وتُحمّل السجلات والخطط كل واحدة على حدة (`Promise.allSettled`) فلا يُخفي فشل أحدهما الآخر.
 - **متبقٍ:** حفظ حقول المنشئ (`quality_registry_fields`) بمسارات مستقلة، وحساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
-- **متبقٍ:** لا يوجد مسار حذف لسجل/خطة من الشاشة (الـAPI يدعم `DELETE`، والواجهة لا تعرضه).
+- ~~**متبقٍ:** لا يوجد مسار حذف لسجل/خطة من الشاشة~~ — **أُغلق:** أُضيفت أزرار التعديل/الحذف في `QualityModule` وأُبطل هذا البند في `85bb87b`.
 
 ### 3.6 الأرشيف — **الأولوية 3**
 
@@ -299,8 +301,18 @@ cd server && npm run typecheck:seed             # ضمان TaskStatusPhase في 
 
 ## 7. الخطوة التالية الموصى بها
 
-1. `DepartmentsModule` + `EmployeesModule` (جاهزان في الخادم، وأقل تكلفة).
-2. خدمة التخزين (`StorageModule`) لأنها تفتح الموظفين والمراسلات والأرشيف معاً.
-3. `CorrespondenceModule` ثم `Meetings` (مع إضافة مسارات الحضور وجدول الأعمال).
-4. `CommandCenter` على `/dashboard/summary`.
-5. عرض حذف/تعديل السجلات والخطط في شاشة الجودة (الـAPI يدعمهما).
+> **أُبطل هذا القسم:** بنوده الخمسة كلها منفّذة. ما تبقّى فعلاً مرتّب بالأولوية في [`02_REMAINING_PLAN.md`](./02_REMAINING_PLAN.md).
+
+1. ~~`DepartmentsModule` + `EmployeesModule`~~ **منجَز**.
+2. ~~خدمة التخزين (`StorageModule`)~~ **منجَز**.
+3. ~~`CorrespondenceModule` ثم `Meetings`~~ **منجَز**.
+4. ~~`CommandCenter` على `/dashboard/summary`~~ **منجَز**.
+5. ~~عرض حذف/تعديل السجلات والخطط في شاشة الجودة~~ **منجَز** (`85bb87b`).
+
+### 3.14 وثائق الموظف وتقييمات أدائه — **منجَز**
+
+- **مسارات الخادم:** `GET/POST/DELETE /employees/:id/documents` و`GET/POST/PATCH/DELETE /employees/:id/assessments` في `server/src/employees/employees.module.ts`، بعد التحقق من نطاق الموظف عبر `getOne` نفسه الذي يحمي `GET /employees/:id`.
+- **الوثائق:** تُرفع البايتات إلى `POST /files` ثم يُنشأ صف `employee_documents` مع ربط `EntityAttachment` بنوع `employee`، فيمرّ تنزيلها من `GET /files/:id` بصلاحية عرض الموظف ونطاقه. حذف الوثيقة يحذف الصف والربط ثم ينظّف الملف غير المرجعي (`discardUnreferenced`).
+- **التقييمات:** الخادم يحسب المتوسط والتقدير من المعايير (0–5) ويرفض قائمة فارغة أو درجة خارج النطاق بـ`400 INVALID_CRITERIA`، ويسجّل صاحب التقييم من الجلسة.
+- **الواجهة:** `src/api/employees.ts` و`EmployeeDetailSlideOver` تعرض حالة التحميل وأخطاء الخادم، وتستبدل الحفظ في الجلسة بحفظ فعلي؛ `EmployeeReportModal` يقرأ الصفوف المحدّثة من نفس الحالة.
+- **التحقق:** `tsc --noEmit` (الواجهة والخادم) و`npm run build` بلا أخطاء. فحص المتصفح مؤجّل ومُدرج كمعيار إغلاق في الخطة.

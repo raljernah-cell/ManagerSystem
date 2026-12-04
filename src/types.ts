@@ -152,6 +152,8 @@ export interface Attachment {
 
 export interface EmployeeDocument {
   id: string;
+  /** Server `FileObject` id; downloads go through the authenticated API. */
+  fileId?: string;
   name: string;
   size: string;
   date: string;

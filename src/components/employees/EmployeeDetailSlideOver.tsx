@@ -5,7 +5,42 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTasks } from '../../context/TaskContext';
 import { Employee, EmployeeDocument, EmployeeAssessment, EmployeeStatus } from '../../types';
 import { EmployeeReportModal } from './EmployeeReportModal';
-import { compressImage } from '../../utils/imageCompressor';
+import { ApiError } from '../../api/client';
+import {
+  ApiEmployeeAssessment,
+  ApiEmployeeDocument,
+  addEmployeeAssessment,
+  addEmployeeDocument,
+  deleteEmployeeAssessment,
+  deleteEmployeeDocument,
+  listEmployeeAssessments,
+  listEmployeeDocuments,
+  updateEmployeeAssessment,
+} from '../../api/employees';
+import { deleteFile, fileObjectUrl, formatBytes, uploadFile } from '../../api/storage';
+
+const toDocument = (row: ApiEmployeeDocument): EmployeeDocument => ({
+  id: row.id,
+  fileId: row.fileId,
+  name: row.name,
+  size: formatBytes(row.sizeBytes),
+  date: row.date,
+  type: row.mimeType.startsWith('image/') ? 'image' : 'pdf',
+});
+
+const toAssessment = (row: ApiEmployeeAssessment): EmployeeAssessment => ({
+  id: row.id,
+  date: row.date,
+  score: row.score,
+  grade: row.grade,
+  criteria: row.criteria,
+  comments: row.comments,
+});
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error ? error.message : 'تعذر إكمال العملية';
+}
 
 interface EmployeeDetailSlideOverProps {
   employee: Employee;
@@ -20,6 +55,9 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
   const [activeTab, setActiveTab] = useState<'tasks' | 'docs' | 'performance'>('tasks');
   const [documents, setDocuments] = useState<EmployeeDocument[]>(employee.documents || []);
   const [assessments, setAssessments] = useState<EmployeeAssessment[]>(employee.assessments || []);
+  const [isLoadingDetails, setIsLoadingDetails] = useState(false);
+  const [isSavingDoc, setIsSavingDoc] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
   const [isAddingDoc, setIsAddingDoc] = useState(false);
   const [isAddingAssessment, setIsAddingAssessment] = useState(false);
   const [editingAssessmentId, setEditingAssessmentId] = useState<string | null>(null);
@@ -42,14 +80,38 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
   
   const statusObj = statuses.find(s => s.id === employee.status);
 
-  // Sync state when employee changes
+  // Documents and assessments live on the server; reload them whenever the
+  // slide-over opens for another employee (or the same one is reopened).
   React.useEffect(() => {
-    setDocuments(employee.documents || []);
-    setAssessments(employee.assessments || []);
+    let cancelled = false;
+    setIsLoadingDetails(true);
+    setDetailsError(null);
     setIsAddingDoc(false);
     setIsAddingAssessment(false);
     setEditingAssessmentId(null);
-  }, [employee.id, employee.documents, employee.assessments]);
+
+    Promise.allSettled([
+      listEmployeeDocuments(employee.id),
+      listEmployeeAssessments(employee.id),
+    ]).then(([documentsResult, assessmentsResult]) => {
+      if (cancelled) return;
+      const loadedDocuments = documentsResult.status === 'fulfilled'
+        ? documentsResult.value.map(toDocument)
+        : employee.documents || [];
+      const loadedAssessments = assessmentsResult.status === 'fulfilled'
+        ? assessmentsResult.value.map(toAssessment)
+        : employee.assessments || [];
+      setDocuments(loadedDocuments);
+      setAssessments(loadedAssessments);
+      onUpdateEmployee({ ...employee, documents: loadedDocuments, assessments: loadedAssessments });
+      if (documentsResult.status === 'rejected') setDetailsError(errorText(documentsResult.reason));
+      else if (assessmentsResult.status === 'rejected') setDetailsError(errorText(assessmentsResult.reason));
+    }).finally(() => {
+      if (!cancelled) setIsLoadingDetails(false);
+    });
+
+    return () => { cancelled = true; };
+  }, [employee.id]);
 
   // Update criteria if role changes or when opening assessment
   const handleOpenAddAssessment = () => {
@@ -86,77 +148,78 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
   };
 
   const handleAddDoc = async () => {
-    if (!selectedFile) return;
-    
-    const fileExt = selectedFile.name.split('.').pop()?.toLowerCase() || 'file';
-    const isImage = ['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(fileExt);
-
-    let docUrl = '';
-    if (isImage) {
-      docUrl = await compressImage(selectedFile, 800, 800, 0.6);
-    } else {
-      if (selectedFile.size <= 200 * 1024) {
-        docUrl = await new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (e) => resolve(e.target?.result as string || '');
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(selectedFile);
-        });
-      }
-    }
-
-    const doc: EmployeeDocument = {
-      id: `d${Date.now()}`,
-      name: selectedFile.name,
-      size: formatFileSize(selectedFile.size),
-      date: new Date().toISOString().split('T')[0],
-      type: isImage ? 'image' : 'pdf',
-      url: docUrl
-    };
-    
-    handleUpdateDocs([...documents, doc]);
-    setSelectedFile(null);
-    setIsAddingDoc(false);
-  };
-
-  const handleDeleteDoc = (id: string) => {
-    handleUpdateDocs(documents.filter(d => d.id !== id));
-  };
-
-  const handleOpenDoc = (doc: EmployeeDocument) => {
-    if (doc.url) {
-      if (doc.url.startsWith('data:')) {
-        fetch(doc.url)
-          .then(res => res.blob())
-          .then(blob => {
-            const blobUrl = URL.createObjectURL(blob);
-            window.open(blobUrl, '_blank');
-          });
-      } else {
-        window.open(doc.url, '_blank');
-      }
-    } else {
-      alert('محتوى الوثيقة غير متوفر');
+    if (!selectedFile || isSavingDoc) return;
+    setIsSavingDoc(true);
+    setDetailsError(null);
+    let uploadedId: string | null = null;
+    try {
+      const uploaded = await uploadFile(selectedFile);
+      uploadedId = uploaded.id;
+      const created = await addEmployeeDocument(employee.id, {
+        fileId: uploaded.id,
+        documentName: selectedFile.name,
+      });
+      handleUpdateDocs([toDocument(created), ...documents]);
+      setSelectedFile(null);
+      setIsAddingDoc(false);
+    } catch (error) {
+      // Do not leave bytes behind when the document row was not created.
+      if (uploadedId) await deleteFile(uploadedId).catch(() => undefined);
+      setDetailsError(errorText(error));
+    } finally {
+      setIsSavingDoc(false);
     }
   };
 
-  const handleDownloadDoc = (doc: EmployeeDocument) => {
-    if (doc.url) {
+  const handleDeleteDoc = async (id: string) => {
+    setDetailsError(null);
+    try {
+      await deleteEmployeeDocument(employee.id, id);
+      handleUpdateDocs(documents.filter(d => d.id !== id));
+    } catch (error) {
+      setDetailsError(errorText(error));
+    }
+  };
+
+  const handleOpenDoc = async (doc: EmployeeDocument) => {
+    if (!doc.fileId) {
+      setDetailsError('محتوى الوثيقة غير متوفر');
+      return;
+    }
+    try {
+      window.open(await fileObjectUrl(doc.fileId), '_blank');
+    } catch (error) {
+      setDetailsError(errorText(error));
+    }
+  };
+
+  const handleDownloadDoc = async (doc: EmployeeDocument) => {
+    if (!doc.fileId) {
+      setDetailsError('محتوى الوثيقة غير متوفر');
+      return;
+    }
+    try {
       const a = document.createElement('a');
-      a.href = doc.url;
+      a.href = await fileObjectUrl(doc.fileId);
       a.download = doc.name;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-    } else {
-      alert('محتوى الوثيقة غير متوفر');
+    } catch (error) {
+      setDetailsError(errorText(error));
     }
   };
 
-  const handleDeleteAssessment = (id: string) => {
-    const updatedAssessments = assessments.filter(a => a.id !== id);
-    setAssessments(updatedAssessments);
-    onUpdateEmployee({ ...employee, assessments: updatedAssessments });
+  const handleDeleteAssessment = async (id: string) => {
+    setDetailsError(null);
+    try {
+      await deleteEmployeeAssessment(employee.id, id);
+      const updatedAssessments = assessments.filter(a => a.id !== id);
+      setAssessments(updatedAssessments);
+      onUpdateEmployee({ ...employee, assessments: updatedAssessments });
+    } catch (error) {
+      setDetailsError(errorText(error));
+    }
   };
 
   const handleEditAssessment = (assessment: EmployeeAssessment) => {
@@ -169,42 +232,38 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
     setIsAddingAssessment(true);
   };
 
-  const handleAddAssessment = () => {
-    const avgScore = newAssessment.criteria.reduce((a, b) => a + b.score, 0) / (newAssessment.criteria.length || 1);
-    const grade = avgScore >= 4.5 ? 'A+' : avgScore >= 4 ? 'A' : avgScore >= 3 ? 'B' : 'C';
-    
-    let updatedAssessments: EmployeeAssessment[];
-    
-    if (editingAssessmentId) {
-      updatedAssessments = assessments.map(a => a.id === editingAssessmentId ? {
-        ...a,
-        score: avgScore,
-        grade,
-        criteria: newAssessment.criteria,
-        comments: newAssessment.comments,
-        date: new Date().toISOString().split('T')[0] // Update date on edit? Or keep original? Usually keep or show "Last updated"
-      } : a);
-    } else {
-      const assessment: EmployeeAssessment = {
-        id: `as${Date.now()}`,
-        date: new Date().toISOString().split('T')[0],
-        score: avgScore,
-        grade,
-        criteria: newAssessment.criteria,
-        comments: newAssessment.comments
-      };
-      updatedAssessments = [assessment, ...assessments];
-    }
+  const handleAddAssessment = async () => {
+    setDetailsError(null);
+    try {
+      let saved: ApiEmployeeAssessment;
+      let updatedAssessments: EmployeeAssessment[];
 
-    setAssessments(updatedAssessments);
-    onUpdateEmployee({ ...employee, assessments: updatedAssessments });
-    setIsAddingAssessment(false);
-    setEditingAssessmentId(null);
-    setNewAssessment({ 
-      score: 0, 
-      comments: '', 
-      criteria: getInitialCriteria() 
-    });
+      if (editingAssessmentId) {
+        saved = await updateEmployeeAssessment(employee.id, editingAssessmentId, {
+          criteria: newAssessment.criteria,
+          comments: newAssessment.comments,
+        });
+        updatedAssessments = assessments.map(a => a.id === saved.id ? toAssessment(saved) : a);
+      } else {
+        saved = await addEmployeeAssessment(employee.id, {
+          criteria: newAssessment.criteria,
+          comments: newAssessment.comments,
+        });
+        updatedAssessments = [toAssessment(saved), ...assessments];
+      }
+
+      setAssessments(updatedAssessments);
+      onUpdateEmployee({ ...employee, assessments: updatedAssessments });
+      setIsAddingAssessment(false);
+      setEditingAssessmentId(null);
+      setNewAssessment({
+        score: 0,
+        comments: '',
+        criteria: getInitialCriteria()
+      });
+    } catch (error) {
+      setDetailsError(errorText(error));
+    }
   };
 
   const handleExport = () => {
@@ -255,6 +314,12 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
 
           {/* Content */}
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            {detailsError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+                {detailsError}
+              </div>
+            )}
+
             {/* Quick Actions / Highlights */}
             <div className="grid grid-cols-3 gap-4">
               <div className="bg-white p-4 rounded-2xl border border-slate-200 text-center">
@@ -400,9 +465,9 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
                         <div className="flex gap-2">
                           <button 
                             onClick={handleAddDoc} 
-                            disabled={!selectedFile}
-                            className={`flex-1 text-white text-xs font-bold py-2 rounded-lg transition-all ${selectedFile ? 'bg-primary-600 shadow-lg shadow-primary-100 hover:bg-primary-700' : 'bg-slate-300 cursor-not-allowed'}`}
-                          >حفظ الوثيقة</button>
+                            disabled={!selectedFile || isSavingDoc}
+                            className={`flex-1 text-white text-xs font-bold py-2 rounded-lg transition-all ${selectedFile && !isSavingDoc ? 'bg-primary-600 shadow-lg shadow-primary-100 hover:bg-primary-700' : 'bg-slate-300 cursor-not-allowed'}`}
+                          >{isSavingDoc ? 'جارٍ الرفع…' : 'حفظ الوثيقة'}</button>
                           <button onClick={() => {
                             setIsAddingDoc(false);
                             setSelectedFile(null);
@@ -412,6 +477,9 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
                     )}
 
                     <div className="grid grid-cols-1 gap-3">
+                      {isLoadingDetails && documents.length === 0 && (
+                        <div className="text-center py-6 text-xs text-slate-400">جارٍ تحميل الوثائق من الخادم…</div>
+                      )}
                       {documents.map(doc => (
                         <div key={doc.id} className="bg-white p-4 rounded-xl border border-slate-200 flex items-center gap-3 group hover:border-primary-300 transition-colors">
                           <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${doc.type === 'pdf' ? 'bg-red-50 text-red-500' : 'bg-blue-50 text-blue-500'}`}>
@@ -527,6 +595,9 @@ export const EmployeeDetailSlideOver: React.FC<EmployeeDetailSlideOverProps> = (
                       </div>
                     )}
 
+                    {isLoadingDetails && assessments.length === 0 && (
+                      <div className="text-center py-6 text-xs text-slate-400">جارٍ تحميل التقييمات من الخادم…</div>
+                    )}
                     {assessments.length > 0 ? assessments.map(assessment => (
                       <div key={assessment.id} className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                         <div 
