@@ -168,9 +168,8 @@ class QualityDatabase {
 
   /** Updates an existing record via PATCH and returns the refreshed list. */
   async updateRecord(record: DynamicRecord): Promise<DynamicRecord[]> {
-    const updated = await updateQualityRecord(record);
-    const current = await fetchQualityRecords();
-    return current.map((row) => (row.id === updated.id ? updated : row));
+    await updateQualityRecord(record);
+    return fetchQualityRecords();
   }
 
   /** Deletes a record via DELETE and returns the refreshed list. */
@@ -181,9 +180,8 @@ class QualityDatabase {
 
   /** Updates an existing action plan via PATCH and returns the refreshed list. */
   async updateActionPlan(plan: ActionPlan): Promise<ActionPlan[]> {
-    const updated = await updateQualityPlan(plan);
-    const current = await fetchQualityPlans();
-    return current.map((row) => (row.id === updated.id ? updated : row));
+    await updateQualityPlan(plan);
+    return fetchQualityPlans();
   }
 
   /** Deletes an action plan via DELETE and returns the refreshed list. */
