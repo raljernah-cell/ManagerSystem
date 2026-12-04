@@ -253,8 +253,8 @@
 # الخادم + قاعدة البيانات
 cd server && npx tsx scripts/dev-db.ts        # أو: docker compose up -d
 npx prisma migrate deploy && npm run db:seed
-npm run build                                  # src + فحص نوع الـseed، ويضمن إنتاج dist
-npm start                                      # 0.0.0.0:4000
+npm run dev                                    # تطوير: tsc --watch + node --watch، على 0.0.0.0:4000
+npm start                                      # إنتاج: يشغّل dist المبنية مسبقاً
 
 # الواجهة
 npm install
@@ -263,6 +263,10 @@ npm run dev                                    # 0.0.0.0:3000، و/api يُمر�
 # دخول
 admin / ChangeMe#2026                          # يتطلب تغيير كلمة المرور
 ```
+
+> **لا تشغّل الخادم عبر `tsx`/`ts-node`:** حقن التبعيات في Nest يعتمد على `design:paramtypes` التي يولّدها مترجم TypeScript عند `emitDecoratorMetadata`، و`tsx`/esbuild لا يولّدها؛ فيقلع التطبيق بتبعيات `undefined` (مثل `Reflector` في `JwtAuthGuard`) وتفشل كل الطلبات المحمية. لهذا يشغّل `npm run dev` الأمر `tsc --watch` مع `node --watch dist/main.js` (السكربت `server/scripts/dev.mjs`)، و`npm start` يشغّل `dist` المبنية بـ `tsc`.
+
+للتحقق من سلامة التشغيل بعد أي تغيير في البنية: `npm run typecheck:seed` ثم `npm start`، ودخول ناجح عبر `POST /api/v1/auth/login`.
 
 تحقق آلي:
 

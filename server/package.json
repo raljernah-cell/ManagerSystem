@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.seed.json",
     "start": "node dist/main.js",
-    "dev": "tsx watch src/main.ts",
+    "dev": "node scripts/dev.mjs",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
