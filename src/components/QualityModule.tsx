@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis, BarChart, Bar, Legend } from 'recharts';
 import { ArrowUp, ShieldCheck, PlusCircle, FileSpreadsheet, ActivitySquare, UserMinus, FileWarning, X, Settings, Plus, Trash2, Edit2, Save, Activity, LayoutList, Printer } from 'lucide-react';
-import { initialOrgChart } from '../data';
 import { useSettings } from '../context/SettingsContext';
+import { useOrgEntities } from '../api/reference';
 import { ActionPlan, DynamicRecord, db, initialRecordsDb, yearlyDataDb } from '../db/quality';
 import { RegistrySchema, RegistryField, FieldType } from '../types';
 
@@ -16,26 +16,32 @@ export const QualityModule: React.FC = () => {
   
   // App State
   const { schemas, setSchemas } = useSettings();
+  const { departments: orgEntities } = useOrgEntities();
   const [records, setRecords] = useState<DynamicRecord[]>([]);
   const [actionPlans, setActionPlans] = useState<ActionPlan[]>([]);
   const [isLoadingDb, setIsLoadingDb] = useState(true);
 
-  // DB Initialization
+  // DB Initialization: map the local schemas to server registries, then load.
   useEffect(() => {
+    let active = true;
     const initDb = async () => {
       try {
-        const loadedRecords = await db.getRecords();
-        const loadedPlans = await db.getActionPlans();
+        await db.syncSchemas(schemas);
+        const [loadedRecords, loadedPlans] = await Promise.all([db.getRecords(), db.getActionPlans()]);
+        if (!active) return;
         setRecords(loadedRecords);
         setActionPlans(loadedPlans);
       } catch (e) {
         console.error("Failed to load DB", e);
       } finally {
-        setIsLoadingDb(false);
+        if (active) setIsLoadingDb(false);
       }
     };
-    initDb();
-  }, []);
+    void initDb();
+    return () => {
+      active = false;
+    };
+  }, [schemas]);
 
   // Modals
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
@@ -48,7 +54,7 @@ export const QualityModule: React.FC = () => {
   const [endDate, setEndDate] = useState<string>('');
   const [reportViewMode, setReportViewMode] = useState<'aggregated' | 'departmental'>('aggregated');
 
-  const departments = initialOrgChart.map(o => o.name);
+  const departments = orgEntities.map(o => o.name);
 
   const applyFilters = (recs: DynamicRecord[]) => {
     return recs.filter(r => {
@@ -105,10 +111,14 @@ export const QualityModule: React.FC = () => {
       createdAt: new Date().toISOString()
     };
     
-    const updatedRecords = [newRecord, ...records];
-    setRecords(updatedRecords);
-    db.saveRecords(updatedRecords);
-    setIsModalOpen(false);
+    void (async () => {
+      try {
+        setRecords(await db.saveRecords([newRecord, ...records]));
+        setIsModalOpen(false);
+      } catch (error) {
+        alert(error instanceof Error ? error.message : 'تعذر حفظ السجل، يرجى المحاولة مرة أخرى.');
+      }
+    })();
   };
 
   const handleOpenPlanModal = (schema: RegistrySchema, gap: string) => {
@@ -133,12 +143,16 @@ export const QualityModule: React.FC = () => {
       createdAt: new Date().toISOString()
     };
     
-    const updatedPlans = [...actionPlans, newPlan];
-    setActionPlans(updatedPlans);
-    db.saveActionPlans(updatedPlans);
-    setIsPlanModalOpen(false);
-    setActiveKpiForPlan(null);
-    setPlanFormData({});
+    void (async () => {
+      try {
+        setActionPlans(await db.saveActionPlans([...actionPlans, newPlan]));
+        setIsPlanModalOpen(false);
+        setActiveKpiForPlan(null);
+        setPlanFormData({});
+      } catch (error) {
+        alert(error instanceof Error ? error.message : 'تعذر حفظ خطة العمل، يرجى المحاولة مرة أخرى.');
+      }
+    })();
   };
 
   const renderReportTable = (title: string, countStr: string, groupSchemas: RegistrySchema[], overrideDeptFilter?: string) => {
@@ -688,7 +702,7 @@ export const QualityModule: React.FC = () => {
                   <label className="text-[11px] font-black text-slate-500 uppercase">القسم / الإدارة المعنية</label>
                   <select required value={baseFormData.department || ''} onChange={e => setBaseFormData({...baseFormData, department: e.target.value})} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-primary-500 text-sm font-bold text-slate-700">
                     <option value="">-- اختر القسم --</option>
-                    {initialOrgChart.map(org => <option key={org.id} value={org.name}>{org.name}</option>)}
+                    {orgEntities.map(org => <option key={org.id} value={org.name}>{org.name}</option>)}
                   </select>
                 </div>
 
@@ -809,7 +823,7 @@ export const QualityModule: React.FC = () => {
                     <label className="text-[11px] font-black text-slate-500 uppercase">الإدارة / القسم المسؤول</label>
                     <select required value={planFormData.department || ''} onChange={e => setPlanFormData({...planFormData, department: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-primary-500">
                       <option value="">-- اختر القسم --</option>
-                      {initialOrgChart.map(org => <option key={org.id} value={org.name}>{org.name}</option>)}
+                      {orgEntities.map(org => <option key={org.id} value={org.name}>{org.name}</option>)}
                     </select>
                   </div>
                   <div className="space-y-2">

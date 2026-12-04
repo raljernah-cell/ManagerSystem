@@ -86,6 +86,32 @@ export async function refreshSession(): Promise<boolean> {
   return refreshPromise;
 }
 
+let sessionBootstrap: Promise<boolean> | null = null;
+let sessionFailedAt = 0;
+const SESSION_FAILURE_COOLDOWN_MS = 2000;
+
+/**
+ * Restores the session from the HttpOnly refresh cookie exactly once, so the
+ * first calls made by the mounted providers wait for it instead of each firing
+ * an unauthenticated request and a 401. A recent failure is remembered briefly
+ * so a signed-out page does not retry the refresh on every call.
+ */
+export function ensureSession(): Promise<boolean> {
+  if (accessToken) return Promise.resolve(true);
+  if (Date.now() - sessionFailedAt < SESSION_FAILURE_COOLDOWN_MS) return Promise.resolve(false);
+  if (!sessionBootstrap) {
+    sessionBootstrap = refreshSession()
+      .then((restored) => {
+        if (!restored) sessionFailedAt = Date.now();
+        return restored;
+      })
+      .finally(() => {
+        sessionBootstrap = null;
+      });
+  }
+  return sessionBootstrap;
+}
+
 export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   /** Set to true for the refresh call itself to avoid recursion. */
@@ -95,6 +121,13 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
 export async function apiRequest<T = any>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, skipRefresh, headers, ...rest } = options;
   const isForm = body instanceof FormData;
+  const isSessionEndpoint =
+    path.startsWith('/auth/login') || path.startsWith('/auth/refresh') || path.startsWith('/auth/logout');
+  // Wait for the session restore before the first request, so it carries the
+  // token and does not 401 just because it ran before `/auth/refresh`.
+  if (!accessToken && !skipRefresh && !isSessionEndpoint) {
+    await ensureSession();
+  }
   const requestHeaders: Record<string, string> = {
     ...(body !== undefined && !isForm ? { 'content-type': 'application/json' } : {}),
     ...((headers as Record<string, string>) ?? {}),

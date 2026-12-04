@@ -232,6 +232,7 @@ export const QUALITY_REGISTRY_CONFIG: CrudConfig = {
   moduleId: 'quality',
   entityLabel: 'منشئ سجل الجودة',
   writableFields: [
+    'legacyId',
     'name',
     'iconName',
     'includePatientInfo',
@@ -256,6 +257,7 @@ export const QUALITY_RECORD_CONFIG: CrudConfig = {
   moduleId: 'quality',
   entityLabel: 'سجل الجودة',
   writableFields: [
+    'legacyId',
     'registryId',
     'orgEntityId',
     'patientName',
@@ -272,7 +274,7 @@ export const QUALITY_RECORD_CONFIG: CrudConfig = {
   jsonFields: ['fieldValues'],
   orgFields: ['orgEntityId'],
   creatorField: 'createdByUserId',
-  include: { registry: { select: { id: true, name: true, kpiName: true } } },
+  include: { registry: { select: { id: true, legacyId: true, name: true, kpiName: true } } },
   defaultOrderBy: { createdAt: 'desc' },
 };
 
@@ -281,6 +283,7 @@ export const QUALITY_PLAN_CONFIG: CrudConfig = {
   moduleId: 'quality',
   entityLabel: 'خطة العمل',
   writableFields: [
+    'legacyId',
     'registryId',
     'orgEntityId',
     'identifiedGap',
@@ -295,7 +298,7 @@ export const QUALITY_PLAN_CONFIG: CrudConfig = {
   dateFields: ['dueDate'],
   orgFields: ['orgEntityId'],
   assigneeField: 'assignedEmployeeId',
-  include: { registry: { select: { id: true, name: true } }, assignedEmployee: { select: { id: true, fullName: true } } },
+  include: { registry: { select: { id: true, legacyId: true, name: true } }, assignedEmployee: { select: { id: true, fullName: true } } },
   defaultOrderBy: { dueDate: 'asc' },
 };
 

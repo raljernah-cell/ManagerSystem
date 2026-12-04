@@ -104,11 +104,13 @@
 - **فلتر النطاق:** كان يفحص `risk.owner`/`risk.department` (غير موجودين في `Risk`) فيخفي كل الصفوف؛ صار يقارن `orgEntityId` بمقر المستخدم، والتقييد الحقيقي يطبّقه الخادم.
 - **متبقٍ:** إضافة خطة معالجة جديدة من نافذة التفاصيل غير متاحة بعد (النافذة تعرض الخطط وتحدّث نسبها فقط وتقول ذلك صراحةً). `auditTrail` يُقرأ من `/audit-logs?module=risks`.
 
-### 3.5 الجودة — **الأولوية 2**
+### 3.5 الجودة — **منجَز**
 
 - الخادم: `/quality/registries` و`/quality/records` و`/quality/plans`.
-- الناقص: حفظ حقول المنشئ (`quality_registry_fields`) بمسارات مستقلة، وحساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
-- الواجهة: `QualityModule` + `RegistryBuilder`.
+- **ربط السجلات المحلية بالخادم:** `src/api/quality.ts` يطابق كل `RegistrySchema` مع صف `quality_registries` عبر `legacyId` (ثم الاسم)، وينشئ الصفوف الناقصة تلقائياً. السجلات وخطط العمل تحمل معرّف الواجهة في `legacyId` أيضاً، والسجل يُنشأ بـ`registryId` + `orgEntityId` (اسم القسم من `/reference/org-entities`) و`fieldValues`.
+- **الواجهة:** `QualityModule` يقرأ ويكتب عبر `db.syncSchemas/getRecords/getActionPlans/saveRecords/saveActionPlans` (لا `localStorage`)، وقوائم الإدارات من `/reference/org-entities` بدل `initialOrgChart`.
+- **متبقٍ:** حفظ حقول المنشئ (`quality_registry_fields`) بمسارات مستقلة، وحساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
+- **متبقٍ:** لا يوجد مسار حذف لسجل/خطة من الشاشة (الـAPI يدعم `DELETE`، والواجهة لا تعرضه).
 
 ### 3.6 الأرشيف — **الأولوية 3**
 
@@ -179,7 +181,7 @@
 3. إنشاء مستخدم من شاشة الإعدادات يمر بسياسة كلمة المرور الجديدة (10 أحرف)؛ القيمة الافتراضية القديمة `123456` سترفضها الخادم برسالة عربية واضحة.
 4. حذف الأدوار غير متاح (لا يوجد Endpoint) — التعطيل يتم من شاشة المستخدمين.
 5. حُذفت حزمة `firebase` من `package.json` مع `src/firebase.ts` و`firebase-applet-config.json` و`firestore.rules`، فلم يبقَ أي عميل Firestore في الواجهة.
-6. `src/db/quality.ts` (سجلات/خطط الجودة) صار يخزّن في `localStorage` بدل Firestore لأن معرّفات سجلاته محلية (`schema-*`, `REC-*`) ولا تطابق سجلات `quality_*` بـUUID. النقل إلى `/quality/records` و`/quality/plans` عمل وظيفي لاحق. (سابقاً كانت هذه الوحدات تقرأ Firestore مغلقةً فتعود للقيم الافتراضية؛ الآن الإعدادات والأرشيف محفوظان في PostgreSQL.)
+6. سجلات/خطط الجودة في PostgreSQL عبر `/quality/records` و`/quality/plans`، وربط المعرّفات المحلية (`schema-*`, `REC-*`, `PLN-*`) بالـUUID عبر عمود `legacyId`. (الإعدادات والأرشيف أيضاً في PostgreSQL الآن.)
 
 ---
 
@@ -217,6 +219,10 @@
 | `GET /settings` بعد تسجيل الدخول | 200 مع `preferences` (26 مفتاحاً) |
 | `PATCH /settings {preferences}` ثم `GET` | القيم تعود كما كُتبت |
 | `GET /archive?pageSize=200` | 200 (قائمة فارغة) بعد استعادة الجلسة |
+| إقلاع بعد استعادة الجلسة | طلب `POST /auth/refresh` واحد ثم كل طلبات `/api/v1` = 200، بلا أي 401 |
+| فتح شاشة الجودة | ينشئ 3 سجلات `quality_registries` بـ`legacyId` الصحيح، ثم `GET /quality/records` = 200 |
+| حفظ سجل جودة من الواجهة | `POST /quality/records` 201 بـ`legacyId`، وظهر بعد إعادة تحميل الصفحة بقسمه وحقوله |
+| خطة عمل عبر الـAPI ثم قراءتها | `POST /quality/plans` 201 بـ`legacyId` و`dueDate`، ثم تُقرأ في الشاشة |
 | سكربتات الجذر المؤقتة + `clear_db.ts` | 0 ملف |
 | `GET /dashboard/summary` (مدير) | 200: `tasks.total/completed/byStatus` بأسماء عربية، وبقية الوحدات |
 | أنواع الكيان | `GET /reference/lookups?domain=entity_type` = 200 (5 أنواع، معرّفات UUID) |
@@ -295,4 +301,4 @@ cd server && npm run typecheck:seed             # ضمان TaskStatusPhase في 
 2. خدمة التخزين (`StorageModule`) لأنها تفتح الموظفين والمراسلات والأرشيف معاً.
 3. `CorrespondenceModule` ثم `Meetings` (مع إضافة مسارات الحضور وجدول الأعمال).
 4. `CommandCenter` على `/dashboard/summary`.
-5. نقل سجلات الجودة من `localStorage` إلى `/quality/records` و`/quality/plans` بربط مُنشئ السجلات بجدول السجلات على الخادم.
+5. عرض حذف/تعديل السجلات والخطط في شاشة الجودة (الـAPI يدعمهما).

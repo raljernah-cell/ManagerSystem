@@ -118,50 +118,48 @@ export const yearlyDataDb = [
   { month: 'أغسطس', compliance: 96, patientSat: 92 },
 ];
 
+import {
+  createQualityPlan,
+  createQualityRecord,
+  fetchQualityPlans,
+  fetchQualityRecords,
+  syncRegistries,
+} from '../api/quality';
+
 /**
- * Quality records and action plans are still defined by the client-side
- * registry schemas (their `schemaId`s are local, not the server's UUID
- * registries), so they are kept in browser storage until the quality module is
- * migrated to `/quality/records` and `/quality/plans`.
+ * Quality records and action plans live in PostgreSQL. The screen's registry
+ * schemas are local, so `syncSchemas` first maps them to server registries
+ * (creating the missing ones) before any record is read or written.
  */
-const PLAN_KEY = 'shifa_quality_plans';
-const RECORD_KEY = 'shifa_quality_records';
-
-function readStored<T>(key: string, fallback: T[]): T[] {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
-  } catch (error) {
-    console.error(`Error reading ${key}:`, error);
-    return fallback;
-  }
-}
-
-function writeStored<T>(key: string, rows: T[]): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(rows));
-  } catch (error) {
-    console.error(`Error saving ${key}:`, error);
-  }
-}
-
 class QualityDatabase {
-  async getActionPlans(): Promise<ActionPlan[]> {
-    return readStored<ActionPlan>(PLAN_KEY, []);
+  async syncSchemas(schemas: RegistrySchema[]): Promise<void> {
+    await syncRegistries(schemas);
   }
 
-  async saveActionPlans(plans: ActionPlan[]): Promise<void> {
-    writeStored(PLAN_KEY, plans);
+  async getActionPlans(): Promise<ActionPlan[]> {
+    return fetchQualityPlans();
+  }
+
+  /** Persists every plan whose `id` is not on the server yet. */
+  async saveActionPlans(plans: ActionPlan[]): Promise<ActionPlan[]> {
+    const saved: ActionPlan[] = [];
+    for (const plan of plans) {
+      saved.push(await createQualityPlan(plan));
+    }
+    return saved;
   }
 
   async getRecords(): Promise<DynamicRecord[]> {
-    return readStored<DynamicRecord>(RECORD_KEY, initialRecordsDb);
+    return fetchQualityRecords();
   }
 
-  async saveRecords(records: DynamicRecord[]): Promise<void> {
-    writeStored(RECORD_KEY, records);
+  /** Persists every record whose `id` is not on the server yet. */
+  async saveRecords(records: DynamicRecord[]): Promise<DynamicRecord[]> {
+    const saved: DynamicRecord[] = [];
+    for (const record of records) {
+      saved.push(await createQualityRecord(record));
+    }
+    return saved;
   }
 }
 

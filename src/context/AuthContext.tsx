@@ -5,7 +5,7 @@ import {
   ApiPermission,
   ApiProfile,
   api,
-  refreshSession,
+  ensureSession,
   setAccessToken,
 } from '../api/client';
 import { loadOrgEntities } from '../api/reference';
@@ -276,7 +276,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let mounted = true;
     (async () => {
       try {
-        const restored = await refreshSession();
+        const restored = await ensureSession();
         if (restored) {
           const profile = await api.get<ApiProfile>('/auth/me');
           if (mounted) applyProfile(profile);
