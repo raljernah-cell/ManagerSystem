@@ -469,7 +469,7 @@ export const AuditLogsManagementTab: React.FC = () => {
         {/* Footer info bar */}
         <div className="bg-slate-50 p-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
           <span>عرض {filteredLogs.length} من أصل {auditLogs.length} سجل تدقيق</span>
-          <span className="font-mono text-[10px] text-slate-400">جميع السجلات محمية ومؤمنة في قاعدة Firestore</span>
+          <span className="font-mono text-[10px] text-slate-400">جميع السجلات محمية ومؤمنة في قاعدة البيانات</span>
         </div>
       </div>
 

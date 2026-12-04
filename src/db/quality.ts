@@ -118,86 +118,50 @@ export const yearlyDataDb = [
   { month: 'أغسطس', compliance: 96, patientSat: 92 },
 ];
 
-import { collection, getDocs, doc, setDoc, writeBatch } from 'firebase/firestore';
-import { db as firestoreDb } from '../firebase';
-
 /**
- * Database Service Interface
- * Replaced localStorage with Firebase Firestore.
+ * Quality records and action plans are still defined by the client-side
+ * registry schemas (their `schemaId`s are local, not the server's UUID
+ * registries), so they are kept in browser storage until the quality module is
+ * migrated to `/quality/records` and `/quality/plans`.
  */
+const PLAN_KEY = 'shifa_quality_plans';
+const RECORD_KEY = 'shifa_quality_records';
+
+function readStored<T>(key: string, fallback: T[]): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+  } catch (error) {
+    console.error(`Error reading ${key}:`, error);
+    return fallback;
+  }
+}
+
+function writeStored<T>(key: string, rows: T[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(rows));
+  } catch (error) {
+    console.error(`Error saving ${key}:`, error);
+  }
+}
+
 class QualityDatabase {
-  
-  // -- Action Plans --
   async getActionPlans(): Promise<ActionPlan[]> {
-    try {
-      const snapshot = await getDocs(collection(firestoreDb, 'actionPlans'));
-      const plans = snapshot.docs.map(doc => doc.data() as ActionPlan);
-      return plans;
-    } catch (error) {
-      console.error("Error getting action plans from Firestore:", error);
-      // Fallback or handle error
-      return [];
-    }
+    return readStored<ActionPlan>(PLAN_KEY, []);
   }
 
   async saveActionPlans(plans: ActionPlan[]): Promise<void> {
-    try {
-      const currentSnap = await getDocs(collection(firestoreDb, 'actionPlans'));
-      const batch = writeBatch(firestoreDb);
-      
-      const nextIds = new Set(plans.map(p => p.id));
-      
-      currentSnap.docs.forEach(docSnap => {
-          if (!nextIds.has(docSnap.id)) {
-              batch.delete(docSnap.ref);
-          }
-      });
-
-      plans.forEach(plan => {
-        const docRef = doc(firestoreDb, 'actionPlans', plan.id);
-        batch.set(docRef, plan);
-      });
-      await batch.commit();
-    } catch (error) {
-      console.error("Error saving action plans to Firestore:", error);
-    }
+    writeStored(PLAN_KEY, plans);
   }
 
-  // -- Records --
   async getRecords(): Promise<DynamicRecord[]> {
-    try {
-      const snapshot = await getDocs(collection(firestoreDb, 'records'));
-      if (snapshot.empty) {
-        return [];
-      }
-      return snapshot.docs.map(doc => doc.data() as DynamicRecord);
-    } catch (error) {
-      console.error("Error getting records from Firestore:", error);
-      return initialRecordsDb;
-    }
+    return readStored<DynamicRecord>(RECORD_KEY, initialRecordsDb);
   }
 
   async saveRecords(records: DynamicRecord[]): Promise<void> {
-    try {
-      const currentSnap = await getDocs(collection(firestoreDb, 'records'));
-      const batch = writeBatch(firestoreDb);
-      
-      const nextIds = new Set(records.map(r => r.id));
-      
-      currentSnap.docs.forEach(docSnap => {
-          if (!nextIds.has(docSnap.id)) {
-              batch.delete(docSnap.ref);
-          }
-      });
-
-      records.forEach(record => {
-        const docRef = doc(firestoreDb, 'records', record.id);
-        batch.set(docRef, record);
-      });
-      await batch.commit();
-    } catch (error) {
-      console.error("Error saving records to Firestore:", error);
-    }
+    writeStored(RECORD_KEY, records);
   }
 }
 

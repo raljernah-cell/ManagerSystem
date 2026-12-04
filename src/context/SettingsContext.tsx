@@ -1,9 +1,8 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { EntityType, Signature, EmployeeStatus, CorrespondenceType, CorrespondencePriority, CorrespondenceStatus, CorrespondenceConfidentiality, MeetingRoom, MeetingType, MeetingStatus, MeetingActionStatus, MeetingPriorityStatus, RiskCategory, RiskStatus, RiskTreatmentStrategy, RegistrySchema } from '../types';
 import { initialSchemasDb } from '../db/quality';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '../firebase';
-import { api } from '../api/client';
+import { api, hasAccessToken } from '../api/client';
+import { ServerSettings, loadServerSettings, saveServerSettings } from '../api/settings';
 import { brandingLogoUrl } from '../api/storage';
 
 interface SettingsContextType {
@@ -239,17 +238,33 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     meetingSignatures, riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories, schemas
   };
 
-  // Everything but the logo goes to the settings document; the logo bytes live
-  // in `FileObject` now and only its id stays on the server settings row.
-  const settingsForFirestore = () => {
-    const payload: Record<string, unknown> = { ...currentSettings };
-    delete payload.logo;
-    return payload;
-  };
+  // UI-only lists with no column of their own; they ride in `preferences`.
+  const preferencesPayload = () => ({
+    affiliatedEntityEn, departmentName, departmentNameEn, countryNameEn,
+    entityTypes, employeeSignatures, taskSignatures, employeeStatuses, employeeRoles,
+    roleCriteria, reportSignatures, correspondenceTypes, correspondencePriorities,
+    correspondenceStatuses, correspondenceConfidentialities, meetingRooms, meetingTypes,
+    meetingStatuses, meetingActionStatuses, meetingPriorityStatuses, meetingSignatures,
+    riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories, schemas,
+  });
+
+  // The logo bytes live in `FileObject`; only its id stays on the settings row.
+  const serverPayload = (): Partial<ServerSettings> => ({
+    facilityName,
+    facilityNameEn,
+    affiliatedEntity,
+    countryName,
+    primaryColor,
+    secondaryColor,
+    language,
+    isAnnouncementOn: isAnnouncementEnabled,
+    announcementText,
+    preferences: preferencesPayload(),
+  });
 
   useEffect(() => {
-    // The logo is a `FileObject` served by the API; the Firestore document no
-    // longer carries its bytes. This endpoint is public for the login screen.
+    // The logo is a `FileObject` served by the API, and this endpoint is public
+    // so the login screen can be branded before anyone signs in.
     void api
       .get<{ logoPath: string | null }>('/reference/branding')
       .then((branding) => {
@@ -259,50 +274,47 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     const loadSettings = async () => {
       try {
-        const docRef = doc(db, 'settings', 'global');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data.isAnnouncementEnabled !== undefined) setIsAnnouncementEnabled(data.isAnnouncementEnabled);
-          if (data.announcementText !== undefined) setAnnouncementText(data.announcementText);
-          if (data.facilityName !== undefined) setFacilityName(data.facilityName);
-          if (data.facilityNameEn !== undefined) setFacilityNameEn(data.facilityNameEn);
-          if (data.affiliatedEntity !== undefined) setAffiliatedEntity(data.affiliatedEntity);
-          if (data.affiliatedEntityEn !== undefined) setAffiliatedEntityEn(data.affiliatedEntityEn);
-          if (data.departmentName !== undefined) setDepartmentName(data.departmentName);
-          if (data.departmentNameEn !== undefined) setDepartmentNameEn(data.departmentNameEn);
-          if (data.countryName !== undefined) setCountryName(data.countryName);
-          if (data.countryNameEn !== undefined) setCountryNameEn(data.countryNameEn);
-          if (data.primaryColor !== undefined) setPrimaryColor(data.primaryColor);
-          if (data.secondaryColor !== undefined) setSecondaryColor(data.secondaryColor);
-          if (data.language !== undefined) setLanguage(data.language);
-          if (data.entityTypes !== undefined) setEntityTypes(data.entityTypes);
-          if (data.employeeSignatures !== undefined) setEmployeeSignatures(data.employeeSignatures);
-          if (data.taskSignatures !== undefined) setTaskSignatures(data.taskSignatures);
-          if (data.employeeStatuses !== undefined) setEmployeeStatuses(data.employeeStatuses);
-          if (data.employeeRoles !== undefined) setEmployeeRoles(data.employeeRoles);
-          if (data.roleCriteria !== undefined) setRoleCriteria(data.roleCriteria);
-          if (data.reportSignatures !== undefined) setReportSignatures(data.reportSignatures);
-          if (data.correspondenceTypes !== undefined) setCorrespondenceTypes(data.correspondenceTypes);
-          if (data.correspondencePriorities !== undefined) setCorrespondencePriorities(data.correspondencePriorities);
-          if (data.correspondenceStatuses !== undefined) setCorrespondenceStatuses(data.correspondenceStatuses);
-          if (data.correspondenceConfidentialities !== undefined) setCorrespondenceConfidentialities(data.correspondenceConfidentialities);
-          if (data.meetingRooms !== undefined) setMeetingRooms(data.meetingRooms);
-          if (data.meetingTypes !== undefined) setMeetingTypes(data.meetingTypes);
-          if (data.meetingStatuses !== undefined) setMeetingStatuses(data.meetingStatuses);
-          if (data.meetingActionStatuses !== undefined) setMeetingActionStatuses(data.meetingActionStatuses);
-          if (data.meetingPriorityStatuses !== undefined) setMeetingPriorityStatuses(data.meetingPriorityStatuses);
-          if (data.meetingSignatures !== undefined) setMeetingSignatures(data.meetingSignatures);
-          if (data.riskCategories !== undefined) setRiskCategories(data.riskCategories);
-          if (data.riskStatuses !== undefined) setRiskStatuses(data.riskStatuses);
-          if (data.riskTreatmentStrategies !== undefined) setRiskTreatmentStrategies(data.riskTreatmentStrategies);
-          if (data.kpiCategories !== undefined) setKpiCategories(data.kpiCategories);
-          if (data.schemas !== undefined) setSchemas(data.schemas);
-        } else {
-          // Initialize with default currentSettings
-          await setDoc(docRef, settingsForFirestore());
-        }
+        const settings = await loadServerSettings();
+        if (!settings) return;
+        // UI-only lists come from `preferences`; real columns win on a clash.
+        const data: Record<string, any> = { ...(settings.preferences ?? {}), ...settings };
+        if (settings.isAnnouncementOn !== undefined) setIsAnnouncementEnabled(settings.isAnnouncementOn);
+        if (data.announcementText !== undefined) setAnnouncementText(data.announcementText);
+        if (data.facilityName !== undefined) setFacilityName(data.facilityName);
+        if (data.facilityNameEn !== undefined) setFacilityNameEn(data.facilityNameEn);
+        if (data.affiliatedEntity !== undefined) setAffiliatedEntity(data.affiliatedEntity);
+        if (data.affiliatedEntityEn !== undefined) setAffiliatedEntityEn(data.affiliatedEntityEn);
+        if (data.departmentName !== undefined) setDepartmentName(data.departmentName);
+        if (data.departmentNameEn !== undefined) setDepartmentNameEn(data.departmentNameEn);
+        if (data.countryName !== undefined) setCountryName(data.countryName);
+        if (data.countryNameEn !== undefined) setCountryNameEn(data.countryNameEn);
+        if (data.primaryColor !== undefined) setPrimaryColor(data.primaryColor);
+        if (data.secondaryColor !== undefined) setSecondaryColor(data.secondaryColor);
+        if (data.language !== undefined) setLanguage(data.language);
+        if (data.entityTypes !== undefined) setEntityTypes(data.entityTypes);
+        if (data.employeeSignatures !== undefined) setEmployeeSignatures(data.employeeSignatures);
+        if (data.taskSignatures !== undefined) setTaskSignatures(data.taskSignatures);
+        if (data.employeeStatuses !== undefined) setEmployeeStatuses(data.employeeStatuses);
+        if (data.employeeRoles !== undefined) setEmployeeRoles(data.employeeRoles);
+        if (data.roleCriteria !== undefined) setRoleCriteria(data.roleCriteria);
+        if (data.reportSignatures !== undefined) setReportSignatures(data.reportSignatures);
+        if (data.correspondenceTypes !== undefined) setCorrespondenceTypes(data.correspondenceTypes);
+        if (data.correspondencePriorities !== undefined) setCorrespondencePriorities(data.correspondencePriorities);
+        if (data.correspondenceStatuses !== undefined) setCorrespondenceStatuses(data.correspondenceStatuses);
+        if (data.correspondenceConfidentialities !== undefined) setCorrespondenceConfidentialities(data.correspondenceConfidentialities);
+        if (data.meetingRooms !== undefined) setMeetingRooms(data.meetingRooms);
+        if (data.meetingTypes !== undefined) setMeetingTypes(data.meetingTypes);
+        if (data.meetingStatuses !== undefined) setMeetingStatuses(data.meetingStatuses);
+        if (data.meetingActionStatuses !== undefined) setMeetingActionStatuses(data.meetingActionStatuses);
+        if (data.meetingPriorityStatuses !== undefined) setMeetingPriorityStatuses(data.meetingPriorityStatuses);
+        if (data.meetingSignatures !== undefined) setMeetingSignatures(data.meetingSignatures);
+        if (data.riskCategories !== undefined) setRiskCategories(data.riskCategories);
+        if (data.riskStatuses !== undefined) setRiskStatuses(data.riskStatuses);
+        if (data.riskTreatmentStrategies !== undefined) setRiskTreatmentStrategies(data.riskTreatmentStrategies);
+        if (data.kpiCategories !== undefined) setKpiCategories(data.kpiCategories);
+        if (data.schemas !== undefined) setSchemas(data.schemas);
       } catch (e) {
+        // Signed out: the defaults from `/reference/branding` stay in place.
         console.error("Error loading settings", e);
       } finally {
         setIsLoaded(true);
@@ -313,10 +325,11 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   // Sync settings when they change, but only after loaded
   useEffect(() => {
-    if (!isLoaded) return;
+    // Nothing to persist before sign-in; the token is in memory only.
+    if (!isLoaded || !hasAccessToken()) return;
     const saveSettings = async () => {
       try {
-        await setDoc(doc(db, 'settings', 'global'), settingsForFirestore());
+        await saveServerSettings(serverPayload());
       } catch (e) {
         console.error("Error saving settings", e);
       }

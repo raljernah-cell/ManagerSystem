@@ -38,6 +38,7 @@ const SETTINGS_FIELDS = [
   'reportHrManagerName',
   'reportExecDirector',
   'logoFileId',
+  'preferences',
 ] as const;
 
 @Injectable()
@@ -63,6 +64,17 @@ export class SettingsService {
   }
 
   async update(ctx: RequestContext, body: Record<string, unknown>) {
+    if (
+      'preferences' in body &&
+      body.preferences !== null &&
+      (typeof body.preferences !== 'object' || Array.isArray(body.preferences))
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_PREFERENCES',
+        message: 'إعدادات الواجهة (preferences) يجب أن تكون كائن JSON.',
+        field: 'preferences',
+      });
+    }
     const data: Record<string, unknown> = {};
     for (const field of SETTINGS_FIELDS) {
       if (field in body) data[field] = body[field];

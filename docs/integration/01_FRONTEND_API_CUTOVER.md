@@ -1,6 +1,6 @@
 # 01 — ربط واجهة React بـ PostgreSQL: المصادقة والمهام كنموذج أول
 
-> الحالة: **المصادقة ووحدة المهام تعملان على PostgreSQL عبر REST API**. بقية الوحدات ما زالت تقرأ Firestore، وهذا المستند يحدد ما تبقّى لكل وحدة بالترتيب.
+> الحالة: **كل الوحدات تعمل على PostgreSQL عبر REST API، وأُزيل Firebase بالكامل** (لا استيرادات، ولا حزمة `firebase` في `package.json`، ولا `firebase-applet-config.json`/`firestore.rules`). هذا المستند يوثّق الترحيل وما تبقّى من عمل وظيفي.
 
 ---
 
@@ -114,19 +114,20 @@
 
 - الخادم: `/archive` (لقطة `snapshot` بصيغة JSONB).
 - المنجَز: `ArchiveItem.pdfFileId` موجود في المخطط وعلاقة `FileObject`، و`pdfFileId` ضمن `writableFields`.
-- الناقص: بناء خدمة التخزين التي تنتج المعرّف، وتحويل `ArchiveContext` (التي ما زالت تقرأ وتحفظ `pdfBase64` في Firestore) إلى الـAPI.
-- الواجهة: `ArchiveModule` + `ArchiveContext`.
+- **منجَز:** `ArchiveContext` تقرأ `GET /archive?pageSize=200` وتحذف عبر `DELETE /archive/:id` من `src/api/archive.ts`؛ حُذفت الكتابة إلى Firestore ودالة `addToArchive` غير المستخدمة. تحميل القائمة لا يعطّل الإقلاع: فشل الطلب (زائر غير مسجّل) يعطي أرشيفاً فارغاً.
+- **متبقٍ:** `pdfBase64` لم يُعد يُنتجه العميل؛ ربط PDF الأرشيف يحتاج رفع ملف ثم `pdfFileId` (خدمة التخزين جاهزة).
 
 ### 3.7 مركز القيادة — **منجَز**
 
 - الواجهة: `CommandCenter` يستدعي `GET /dashboard/summary` وحده، وحُذفت استدعاءات `useFirestoreCollection` الخمسة. البطاقات من الرد: الموظفون النشطون، إنجاز المهام (`completed/total`)، المخاطر، المعاملات الجارية، اجتماعات الأسبوع، سجلات الجودة هذا الشهر. مخطط الحالات من `tasks.byStatus` بأسماء الحالات العربية، وأداء الأقسام محسوب من مهام `TaskContext` (الملخص لا يقدّم تفصيلاً حسب القسم). أخطاء الـAPI تظهر في بطاقة «حالة النظام».
-- **متبقٍ خارج مركز القيادة:** `useFirestoreCollection` ما زال مستخدماً في ملفين فقط (`UsersManagementTab` لقراءة الإدارات، والـhook نفسه)، فإغلاق قواعد Firestore يعطّله حتى يُرحَّل إلى `/org-entities`.
+- **متبقٍ سابق أُغلق:** `useFirestoreCollection` و`sanitizeFirestore` حُذفا، و`UsersManagementTab` يقرأ الإدارات من `/reference/org-entities`.
 - **تسميات سجل التدقيق:** فلتر الموديول وعمود الجدول وتصدير CSV يستخدمون الآن معرّفات الـAPI (`auth`, `tasks`, `system_settings`, `setting_general`, `files`) مع تسميات عربية من `src/utils/auditModules.ts`؛ خيارات الفلتر تُشتق من الصفحة المحملة نفسها، فلا يبقى خيار لا يطابق أي صف.
 
 ### 3.8 الإعدادات والقوائم المرجعية — **الأولوية 2**
 
 - الخادم: `GET/PATCH /settings`، `/lookups`، `/meeting-rooms`.
-- الفجوة: `SettingsContext` يخزّن 41 حقلاً في وثيقة واحدة (شعار Base64، تواقيع، `schemas`). الشعار يحتاج تخزيناً، و`schemas` انتقلت إلى `quality_registries` + `quality_registry_fields` ويجب أن تُقرأ من هناك.
+- **منجَز:** `SettingsContext` يقرأ `GET /settings` ويكتب `PATCH /settings` (`src/api/settings.ts`). حقول الهوية صارت أعمدة، وبقية القوائم (تواقيع، حالات، `schemas`، فئات، قوائم المراسلات/الاجتماعات/المخاطر) في عمود `preferences` (JSONB) أُضيف بترحيل `20261204120000_settings_preferences`. حفظ الواجهة متوقف على وجود جلسة (`hasAccessToken`)، وشاشة الدخول تأخذ الاسم والشعار من `/reference/branding` العام.
+- **ملاحظة:** `schemas` ما زالت تُحفظ في `preferences` ولم تُنقل بعد إلى `quality_registries` + `quality_registry_fields`؛ نقلها عمل وظيفي لاحق.
 - **منجَز:** قوائم حالات/أنواع/أولويات المهام انتقلت من `SettingsContext` إلى `GET /reference/lookups` عبر `src/api/taskLookups.ts`، وتقرأ منها الآن `TasksModule` و`TaskSlideOver` و`TaskBoard` و`TaskReportModal` و`TasksAnalytics` و`CreateTaskModal`. تخزين مؤقت واحد لكل جلسة، مع قائمة احتياطية مطابقة للـseed إن تعذّر الاتصال.
 - **منجَز:** تبويبات حالات/أنواع/أولويات المهام في `SystemSettingsModule` تحرّر الآن `POST/PATCH/DELETE /lookups` مباشرة، وحُذفت القوائم الثلاثة من `SettingsContext` (الواجهة والحالة والحفظ في Firestore)، فلم يبقَ لها مصدر مزدوج. الحفظ عبر `refreshTaskLookups()` الذي يجدد التخزين المؤقت ويبلغ كل الشاشات، وتتحدث خرائط `code → UUID` في `TaskContext` عبر `subscribeTaskLookupChanges` بلا إعادة تحميل.
 - **دلالة الحالات من القوائم:** صفوف `task_status` تحمل `metadata.phase` (`todo`, `in_progress`, `completed`, `delayed`, `postponed`, `closed`) في الـseed ويُعاد في `/reference/lookups`. بطاقات KPI في `TasksModule` وتجميع الحالات و`getDateStatus()` تُشتق من هذه الأطوار بدل أكواد مثل `completed` و`cancelled`. صف بلا `metadata.phase` لا يُخمَّن طوره من `code`: يظهر في الإعدادات «بلا طور» ولا يدخل أي مؤشر حتى يُختار له طور.
@@ -177,8 +178,8 @@
 2. مرفقات المهام مدعومة الآن عبر `EntityAttachment` + مخزن الملفات (قسم 3.11). مرفقات **التعليقات** وحدها ما زالت تُحفظ في الجلسة فقط.
 3. إنشاء مستخدم من شاشة الإعدادات يمر بسياسة كلمة المرور الجديدة (10 أحرف)؛ القيمة الافتراضية القديمة `123456` سترفضها الخادم برسالة عربية واضحة.
 4. حذف الأدوار غير متاح (لا يوجد Endpoint) — التعطيل يتم من شاشة المستخدمين.
-5. `firebase` ما زال حزمة إنتاجية لأن بقية الوحدات تستوردها؛ لا يُزال إلا بعد اكتمال الترحيل.
-6. قواعد Firestore مغلقة (`if false`) بينما `SettingsContext` و`ArchiveContext` و`quality.ts` و`useFirestoreCollection` ما زالت تقرأ منها: الإعدادات تعود للقيم الافتراضية في الذاكرة (بلا حفظ)، والأرشيف والجودة لن يحمّلا بيانات حتى يُرحّلا (مركز القيادة والإدارات والموظفون والمراسلات والاجتماعات والمخاطر انتقلوا إلى الـAPI).
+5. حُذفت حزمة `firebase` من `package.json` مع `src/firebase.ts` و`firebase-applet-config.json` و`firestore.rules`، فلم يبقَ أي عميل Firestore في الواجهة.
+6. `src/db/quality.ts` (سجلات/خطط الجودة) صار يخزّن في `localStorage` بدل Firestore لأن معرّفات سجلاته محلية (`schema-*`, `REC-*`) ولا تطابق سجلات `quality_*` بـUUID. النقل إلى `/quality/records` و`/quality/plans` عمل وظيفي لاحق. (سابقاً كانت هذه الوحدات تقرأ Firestore مغلقةً فتعود للقيم الافتراضية؛ الآن الإعدادات والأرشيف محفوظان في PostgreSQL.)
 
 ---
 
@@ -210,7 +211,12 @@
 | إفراغ الشعار ثم طلب الملف | 404 وصف `FileObject` محذوف |
 | `GET /audit-logs` بمستخدم بلا `canViewAuditLog` | 403، ولا وجود لمسار حذف/تعديل للسجل |
 | `src/` بعد إزالة الكتابة من العميل | صفر مراجع لـ`logAction`/`clearAuditLogs`/`deleteAuditLog` |
-| `firestore.rules` | `allow read, write: if false` فقط |
+| `firestore.rules` + `firebase-applet-config.json` + `src/firebase.ts` | حُذفت من المستودع |
+| استيرادات `firebase` في `src/` | 0 (تحقق `grep`) |
+| إقلاع الواجهة في المتصفح | 0 طلبات إلى `*.googleapis.com` (Firestore)، وكل الشبكة على `/api/v1` |
+| `GET /settings` بعد تسجيل الدخول | 200 مع `preferences` (26 مفتاحاً) |
+| `PATCH /settings {preferences}` ثم `GET` | القيم تعود كما كُتبت |
+| `GET /archive?pageSize=200` | 200 (قائمة فارغة) بعد استعادة الجلسة |
 | سكربتات الجذر المؤقتة + `clear_db.ts` | 0 ملف |
 | `GET /dashboard/summary` (مدير) | 200: `tasks.total/completed/byStatus` بأسماء عربية، وبقية الوحدات |
 | أنواع الكيان | `GET /reference/lookups?domain=entity_type` = 200 (5 أنواع، معرّفات UUID) |
@@ -247,6 +253,13 @@
 - الحذف يحترم قيد `onDelete: Restrict` على `parent_id`: تُنقل الأبناء إلى مستوى الأب أولاً كما يَعِد حوار التأكيد، ثم يُحذف الكيان؛ وأي رفض من الخادم (مثل موظفين مرتبطين) يظهر في شريط خطأ مع «إعادة المحاولة».
 - `reference.module.ts` أصبح يقبل `domain=entity_type` في `/reference/lookups`، و`/org-entities/tree` يضمّن `entityType`.
 
+### 3.13 إزالة Firebase — **منجَز**
+
+- **ما كان يفتح اتصال Firestore عند الإقلاع:** `SettingsProvider` (`getDoc` على `settings/global`) و`ArchiveProvider` (`getDocs` على `archive`) — كلاهما مثبت في جذر `App`، فكانا يفتحان قناة Firestore قبل أي تفاعل. إضافةً إلى `src/db/quality.ts` الذي يُستورد مع `QualityModule`.
+- **الربط:** `SettingsContext` → `GET/PATCH /settings` مع عمود `preferences` الجديد؛ `ArchiveContext` → `GET /archive` و`DELETE /archive/:id`.
+- **المحذوف:** `src/firebase.ts`، `firebase-applet-config.json`، `firestore.rules`، `src/hooks/useFirestoreCollection.ts`، `src/utils/sanitizeFirestore.ts`، وحزمة `firebase` من الاعتماديات.
+- **التحقق:** `npx tsc --noEmit` و`npm run build` ناجحان، وبالمتصفح عند الإقلاع لا يُطلَق أي طلب إلى `firestore.googleapis.com`.
+
 ## 6. التشغيل والتحقق
 
 ```bash
@@ -281,4 +294,5 @@ cd server && npm run typecheck:seed             # ضمان TaskStatusPhase في 
 1. `DepartmentsModule` + `EmployeesModule` (جاهزان في الخادم، وأقل تكلفة).
 2. خدمة التخزين (`StorageModule`) لأنها تفتح الموظفين والمراسلات والأرشيف معاً.
 3. `CorrespondenceModule` ثم `Meetings` (مع إضافة مسارات الحضور وجدول الأعمال).
-4. `CommandCenter` على `/dashboard/summary`، ثم إزالة `firebase` من الاعتماديات.
+4. `CommandCenter` على `/dashboard/summary`.
+5. نقل سجلات الجودة من `localStorage` إلى `/quality/records` و`/quality/plans` بربط مُنشئ السجلات بجدول السجلات على الخادم.

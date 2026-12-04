@@ -111,6 +111,8 @@ model SystemSettings {
   logoFile             FileObject? @relation("SettingsLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
   reportHrManagerName  String? @db.VarChar(200)
   reportExecDirector   String? @db.VarChar(200)
+  // UI-only settings (statuses, signatures, categories, quality schemas…)
+  preferences          Json?
   updatedAt            DateTime @updatedAt
 }
 
