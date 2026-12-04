@@ -239,7 +239,9 @@ export const QUALITY_REGISTRY_CONFIG: CrudConfig = {
     'kpiName',
     'targetValue',
     'categoryId',
+    'categoryLabel',
     'ownerOrgEntityId',
+    'ownerLabel',
     'numeratorLabel',
     'denominatorLabel',
     'factor',
@@ -248,7 +250,11 @@ export const QUALITY_REGISTRY_CONFIG: CrudConfig = {
   searchFields: ['name', 'kpiName'],
   sortFields: ['name', 'createdAt'],
   booleanFields: ['includePatientInfo'],
-  include: { category: true, _count: { select: { records: true, fields: true } } },
+  include: {
+    category: true,
+    fields: { orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }] },
+    _count: { select: { records: true, fields: true } },
+  },
   defaultOrderBy: { name: 'asc' },
 };
 

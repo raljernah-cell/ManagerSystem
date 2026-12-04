@@ -8,8 +8,10 @@ const iconMap: Record<string, React.FC<any>> = {
 };
 
 export const RegistryBuilder: React.FC = () => {
-  const { schemas, setSchemas, kpiCategories } = useSettings();
+  const { schemas, saveSchema, deleteSchema, kpiCategories } = useSettings();
   const [editingSchema, setEditingSchema] = useState<RegistrySchema | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [newField, setNewField] = useState<Partial<RegistryField>>({ type: 'text', required: true });
 
   const handleCreateNewSchema = () => {
@@ -31,22 +33,28 @@ export const RegistryBuilder: React.FC = () => {
     setEditingSchema(JSON.parse(JSON.stringify(schema)));
   };
 
-  const handleDeleteSchema = (id: string) => {
-    if (confirm('هل أنت متأكد من حذف هذا السجل والمؤشر المرتبط به؟')) {
-      setSchemas(schemas.filter(s => s.id !== id));
+  const handleDeleteSchema = async (id: string) => {
+    if (!confirm('هل أنت متأكد من حذف هذا السجل والمؤشر المرتبط به؟')) return;
+    setError(null);
+    try {
+      await deleteSchema(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر حذف السجل');
     }
   };
 
-  const handleSaveSchema = () => {
-    if (!editingSchema) return;
-    
-    const exists = schemas.some(s => s.id === editingSchema.id);
-    if (exists) {
-      setSchemas(schemas.map(s => s.id === editingSchema.id ? editingSchema : s));
-    } else {
-      setSchemas([...schemas, editingSchema]);
+  const handleSaveSchema = async () => {
+    if (!editingSchema || isSaving) return;
+    setError(null);
+    setIsSaving(true);
+    try {
+      await saveSchema(editingSchema);
+      setEditingSchema(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر حفظ السجل وحقوله');
+    } finally {
+      setIsSaving(false);
     }
-    setEditingSchema(null);
   };
 
   const handleAddField = () => {
@@ -85,12 +93,15 @@ export const RegistryBuilder: React.FC = () => {
           </div>
           <div className="flex items-center gap-2">
             <button onClick={() => setEditingSchema(null)} className="px-4 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-xl hover:bg-slate-50">إلغاء</button>
-            <button onClick={handleSaveSchema} className="px-5 py-2 text-sm font-black text-white bg-slate-800 rounded-xl hover:bg-slate-900 flex items-center gap-2">
-              <Save className="w-4 h-4" /> حفظ السجل والتكوين
+            <button onClick={handleSaveSchema} disabled={isSaving} className="px-5 py-2 text-sm font-black text-white bg-slate-800 rounded-xl hover:bg-slate-900 disabled:opacity-60 flex items-center gap-2">
+              <Save className="w-4 h-4" /> {isSaving ? 'جارٍ الحفظ…' : 'حفظ السجل والتكوين'}
             </button>
           </div>
         </div>
         <div className="p-6 overflow-y-auto flex-1 space-y-8">
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+          )}
           <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100">
             <h3 className="text-sm font-black text-slate-800 mb-4">1. الإعدادات الأساسية والمؤشر المرتبط</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -228,6 +239,9 @@ export const RegistryBuilder: React.FC = () => {
         </button>
       </div>
       <div className="p-6 overflow-y-auto flex-1">
+        {error && (
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {schemas.map(schema => {
             const Icon = iconMap[schema.iconName] || iconMap.ActivitySquare;

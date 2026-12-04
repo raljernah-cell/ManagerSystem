@@ -729,8 +729,10 @@ model QualityRegistry {
   kpiName           String   @db.VarChar(255)
   targetValue       String   @db.VarChar(64)
   categoryId        String?  @db.Uuid
+  categoryLabel     String?  @db.VarChar(120)
   category          LookupItem? @relation("RegistryCategory", fields: [categoryId], references: [id], onDelete: SetNull)
   ownerOrgEntityId  String?  @db.Uuid
+  ownerLabel        String?  @db.VarChar(200)
   ownerOrg          OrgEntity? @relation("RegistryOwnerOrg", fields: [ownerOrgEntityId], references: [id], onDelete: SetNull)
   numeratorLabel    String?
   denominatorLabel  String?

@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis, BarChart, Bar, Legend } from 'recharts';
-import { ArrowUp, ShieldCheck, PlusCircle, FileSpreadsheet, ActivitySquare, UserMinus, FileWarning, X, Settings, Plus, Trash2, Edit2, Save, Activity, LayoutList, Printer } from 'lucide-react';
+import { ArrowUp, ShieldCheck, PlusCircle, FileSpreadsheet, ActivitySquare, UserMinus, FileWarning, X, Trash2, Edit2, Activity, LayoutList, Printer } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { useOrgEntities } from '../api/reference';
 import { useAuth } from '../context/AuthContext';
-import { ActionPlan, DynamicRecord, db, initialRecordsDb, yearlyDataDb } from '../db/quality';
-import { RegistrySchema, RegistryField, FieldType } from '../types';
+import { ActionPlan, DynamicRecord, db, yearlyDataDb } from '../db/quality';
+import { RegistrySchema } from '../types';
 
 // --- Icons Mapping ---
 const iconMap: Record<string, React.FC<any>> = {
@@ -19,10 +19,11 @@ const planStatusLabels: Record<ActionPlan['status'], string> = {
 };
 
 export const QualityModule: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'daily-entry' | 'registries' | 'kpis' | 'results' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'daily-entry' | 'registries' | 'results'>('dashboard');
   
   // App State
-  const { schemas, setSchemas } = useSettings();
+  const { schemas, saveSchema, deleteSchema } = useSettings();
+  const [schemaError, setSchemaError] = useState<string | null>(null);
   const { departments: orgEntities } = useOrgEntities();
   const { hasPermission } = useAuth();
   const canEditQuality = hasPermission('quality', 'edit');
@@ -31,17 +32,12 @@ export const QualityModule: React.FC = () => {
   const [actionPlans, setActionPlans] = useState<ActionPlan[]>([]);
   const [isLoadingDb, setIsLoadingDb] = useState(true);
 
-  // DB Initialization: map the local schemas to server registries, then load.
-  // Registry creation is best-effort (a read-only user cannot create one), and
-  // neither list may be hidden because the other failed to load.
+  // Records and plans load independently: a failed one never hides the other.
+  // Registry definitions come from the settings provider, which reads them
+  // from `quality_registries` + `quality_registry_fields`.
   useEffect(() => {
     let active = true;
     const initDb = async () => {
-      try {
-        await db.syncSchemas(schemas);
-      } catch (e) {
-        console.warn('quality schema sync failed; loading existing data', e);
-      }
       const [loadedRecords, loadedPlans] = await Promise.allSettled([
         db.getRecords(),
         db.getActionPlans(),
@@ -57,7 +53,7 @@ export const QualityModule: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [schemas]);
+  }, []);
 
   // Modals
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
@@ -87,15 +83,15 @@ export const QualityModule: React.FC = () => {
   
   // Registries View State
   const [activeSchemaId, setActiveSchemaId] = useState<string>(schemas[0]?.id || '');
+
+  // The provider loads registries asynchronously after sign-in.
+  useEffect(() => {
+    if (!activeSchemaId && schemas[0]) setActiveSchemaId(schemas[0].id);
+  }, [schemas, activeSchemaId]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [baseFormData, setBaseFormData] = useState<Partial<DynamicRecord>>({});
   const [recordData, setRecordData] = useState<Record<string, any>>({});
-
-  // Builder (Settings) State
-  const [editingSchema, setEditingSchema] = useState<RegistrySchema | null>(null);
-  const [newField, setNewField] = useState<Partial<RegistryField>>({ type: 'text', required: true });
-  const { kpiCategories } = useSettings();
 
   const activeSchema = schemas.find(s => s.id === activeSchemaId) || schemas[0];
   const filteredRecords = applyFilters(records).filter(r => r.schemaId === activeSchema?.id);
@@ -332,75 +328,6 @@ export const QualityModule: React.FC = () => {
     );
   };
 
-  // --- Handlers for Builder (Settings) ---
-
-  const handleCreateNewSchema = () => {
-    setEditingSchema({
-      id: `schema-${Date.now()}`,
-      name: 'سجل جديد',
-      iconName: 'LayoutList',
-      includePatientInfo: true,
-      kpiName: 'مؤشر السجل الجديد',
-      target: '100%',
-      category: 'عام',
-      owner: 'الإدارة',
-      fields: []
-    });
-  };
-
-  const handleEditSchema = (schema: RegistrySchema) => {
-    // Clone schema to avoid direct mutation
-    setEditingSchema(JSON.parse(JSON.stringify(schema)));
-  };
-
-  const handleDeleteSchema = (id: string) => {
-    if (confirm('هل أنت متأكد من حذف هذا السجل والمؤشر المرتبط به؟')) {
-      setSchemas(schemas.filter(s => s.id !== id));
-      if (activeSchemaId === id) {
-        setActiveSchemaId(schemas[0]?.id || '');
-      }
-    }
-  };
-
-  const handleSaveSchema = () => {
-    if (!editingSchema) return;
-    
-    const exists = schemas.some(s => s.id === editingSchema.id);
-    if (exists) {
-      setSchemas(schemas.map(s => s.id === editingSchema.id ? editingSchema : s));
-    } else {
-      setSchemas([...schemas, editingSchema]);
-      if (!activeSchemaId) setActiveSchemaId(editingSchema.id);
-    }
-    setEditingSchema(null);
-  };
-
-  const handleAddField = () => {
-    if (!editingSchema || !newField.label) return;
-    const fieldToAdd: RegistryField = {
-      id: `f-${Date.now()}`,
-      label: newField.label,
-      type: newField.type as FieldType,
-      options: newField.options || '',
-      required: newField.required || false
-    };
-    
-    setEditingSchema({
-      ...editingSchema,
-      fields: [...editingSchema.fields, fieldToAdd]
-    });
-    
-    setNewField({ type: 'text', required: true, label: '', options: '' });
-  };
-
-  const handleRemoveField = (fieldId: string) => {
-    if (!editingSchema) return;
-    setEditingSchema({
-      ...editingSchema,
-      fields: editingSchema.fields.filter(f => f.id !== fieldId)
-    });
-  };
-
   return (
     <div className="h-[calc(100vh-4rem)] flex flex-col bg-slate-50 p-6 lg:p-8 overflow-y-auto">
       
@@ -426,6 +353,10 @@ export const QualityModule: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {schemaError && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{schemaError}</div>
+      )}
 
       {activeTab === 'dashboard' && (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -716,9 +647,7 @@ export const QualityModule: React.FC = () => {
             <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col items-center justify-center p-12 text-center">
               <LayoutList className="w-16 h-16 text-slate-200 mb-4" />
               <h2 className="text-xl font-black text-slate-800 mb-2">لا توجد سجلات مُعرفة حالياً</h2>
-              <p className="text-slate-500 max-w-md mx-auto mb-6">يمكنك بناء سجلاتك السريرية وتخصيص الأعمدة المطلوبة لكل سجل من خلال أداة "بناء السجلات" في الإعدادات.</p>
-              <button onClick={() => setActiveTab('settings')} className="px-6 py-3 bg-primary-600 text-white rounded-xl font-bold hover:bg-primary-700">الذهاب إلى الإعدادات</button>
-            </div>
+              <p className="text-slate-500 max-w-md mx-auto mb-6">يمكنك بناء سجلاتك السريرية وتخصيص الأعمدة المطلوبة لكل سجل من خلال أداة "بناء السجلات" في الإعدادات.</p>            </div>
           ) : (
             <>
               {/* Dynamic Tabs generated from Configured Schemas */}

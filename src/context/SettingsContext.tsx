@@ -1,9 +1,12 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { EntityType, Signature, EmployeeStatus, CorrespondenceType, CorrespondencePriority, CorrespondenceStatus, CorrespondenceConfidentiality, MeetingRoom, MeetingType, MeetingStatus, MeetingActionStatus, MeetingPriorityStatus, RiskCategory, RiskStatus, RiskTreatmentStrategy, RegistrySchema } from '../types';
-import { initialSchemasDb } from '../db/quality';
+
 import { api, hasAccessToken } from '../api/client';
 import { ServerSettings, loadServerSettings, saveServerSettings } from '../api/settings';
+import { deleteRegistrySchema, fetchRegistrySchemas, saveRegistrySchema } from '../api/quality';
 import { brandingLogoUrl } from '../api/storage';
+import { useAuth } from './AuthContext';
+import { initialSchemasDb } from '../db/quality';
 
 interface SettingsContextType {
   isAnnouncementEnabled: boolean;
@@ -77,7 +80,9 @@ interface SettingsContextType {
   kpiCategories: string[];
   setKpiCategories: (val: string[]) => void;
   schemas: RegistrySchema[];
-  setSchemas: (val: RegistrySchema[]) => void;
+  /** Registry definitions live in `quality_registries` + `quality_registry_fields`. */
+  saveSchema: (schema: RegistrySchema) => Promise<void>;
+  deleteSchema: (schemaId: string) => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
@@ -88,6 +93,7 @@ const adjustColor = (color: string, amount: number) => {
 };
 
 export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
   const [isLoaded, setIsLoaded] = useState(false);
   const [isAnnouncementEnabled, setIsAnnouncementEnabled] = useState(false);
   const [announcementText, setAnnouncementText] = useState('إعلان هام: سيتم تحديث النظام اليوم في تمام الساعة 12 منتصف الليل.');
@@ -227,7 +233,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [kpiCategories, setKpiCategories] = useState<string[]>([
     'النتائج السريرية', 'سلامة المرضى', 'الجودة والامتثال', 'الكفاءة', 'عام'
   ]);
-  const [schemas, setSchemas] = useState<RegistrySchema[]>(initialSchemasDb);
+  const [schemas, setSchemas] = useState<RegistrySchema[]>([]);
 
     const currentSettings = {
     isAnnouncementEnabled, announcementText, facilityName, facilityNameEn, affiliatedEntity, affiliatedEntityEn,
@@ -235,7 +241,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     entityTypes, employeeSignatures, taskSignatures, employeeStatuses,
     employeeRoles, roleCriteria, reportSignatures, correspondenceTypes, correspondencePriorities, correspondenceStatuses,
     correspondenceConfidentialities, meetingRooms, meetingTypes, meetingStatuses, meetingActionStatuses, meetingPriorityStatuses,
-    meetingSignatures, riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories, schemas
+    meetingSignatures, riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories
   };
 
   // UI-only lists with no column of their own; they ride in `preferences`.
@@ -245,7 +251,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     roleCriteria, reportSignatures, correspondenceTypes, correspondencePriorities,
     correspondenceStatuses, correspondenceConfidentialities, meetingRooms, meetingTypes,
     meetingStatuses, meetingActionStatuses, meetingPriorityStatuses, meetingSignatures,
-    riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories, schemas,
+    riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories,
   });
 
   // The logo bytes live in `FileObject`; only its id stays on the settings row.
@@ -312,7 +318,6 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         if (data.riskStatuses !== undefined) setRiskStatuses(data.riskStatuses);
         if (data.riskTreatmentStrategies !== undefined) setRiskTreatmentStrategies(data.riskTreatmentStrategies);
         if (data.kpiCategories !== undefined) setKpiCategories(data.kpiCategories);
-        if (data.schemas !== undefined) setSchemas(data.schemas);
       } catch (e) {
         // Signed out: the defaults from `/reference/branding` stay in place.
         console.error("Error loading settings", e);
@@ -322,6 +327,38 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     };
     loadSettings();
   }, []); // Run once on mount
+
+  // Registry definitions are server-owned and need a session: this provider also
+  // mounts on the login screen, before a token exists, so load them on sign-in
+  // (and drop them on sign-out) instead of once at mount.
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setSchemas([]);
+      return;
+    }
+    let active = true;
+    void fetchRegistrySchemas(initialSchemasDb)
+      .then((loaded) => {
+        if (active) setSchemas(loaded);
+      })
+      .catch((e) => console.error('Error loading quality registries', e));
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const saveSchema = async (schema: RegistrySchema) => {
+    const saved = await saveRegistrySchema(schema);
+    setSchemas((current) => {
+      const exists = current.some((item) => item.id === saved.id);
+      return exists ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved];
+    });
+  };
+
+  const deleteSchema = async (schemaId: string) => {
+    await deleteRegistrySchema(schemaId);
+    setSchemas((current) => current.filter((item) => item.id !== schemaId));
+  };
 
   // Sync settings when they change, but only after loaded
   useEffect(() => {
@@ -336,7 +373,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     };
     const timer = setTimeout(saveSettings, 1000); // Debounce
     return () => clearTimeout(timer);
-  }, [isLoaded, currentSettings.isAnnouncementEnabled, currentSettings.announcementText, currentSettings.facilityName, currentSettings.facilityNameEn, currentSettings.affiliatedEntity, currentSettings.affiliatedEntityEn, currentSettings.departmentName, currentSettings.departmentNameEn, currentSettings.countryName, currentSettings.countryNameEn, currentSettings.logo, currentSettings.primaryColor, currentSettings.secondaryColor, currentSettings.language, currentSettings.entityTypes, currentSettings.employeeSignatures, currentSettings.taskSignatures, currentSettings.employeeStatuses, currentSettings.employeeRoles, currentSettings.roleCriteria, currentSettings.reportSignatures, currentSettings.correspondenceTypes, currentSettings.correspondencePriorities, currentSettings.correspondenceStatuses, currentSettings.correspondenceConfidentialities, currentSettings.meetingRooms, currentSettings.meetingTypes, currentSettings.meetingStatuses, currentSettings.meetingActionStatuses, currentSettings.meetingPriorityStatuses, currentSettings.meetingSignatures, currentSettings.riskCategories, currentSettings.riskStatuses, currentSettings.riskTreatmentStrategies, currentSettings.kpiCategories, currentSettings.schemas]);
+  }, [isLoaded, currentSettings.isAnnouncementEnabled, currentSettings.announcementText, currentSettings.facilityName, currentSettings.facilityNameEn, currentSettings.affiliatedEntity, currentSettings.affiliatedEntityEn, currentSettings.departmentName, currentSettings.departmentNameEn, currentSettings.countryName, currentSettings.countryNameEn, currentSettings.logo, currentSettings.primaryColor, currentSettings.secondaryColor, currentSettings.language, currentSettings.entityTypes, currentSettings.employeeSignatures, currentSettings.taskSignatures, currentSettings.employeeStatuses, currentSettings.employeeRoles, currentSettings.roleCriteria, currentSettings.reportSignatures, currentSettings.correspondenceTypes, currentSettings.correspondencePriorities, currentSettings.correspondenceStatuses, currentSettings.correspondenceConfidentialities, currentSettings.meetingRooms, currentSettings.meetingTypes, currentSettings.meetingStatuses, currentSettings.meetingActionStatuses, currentSettings.meetingPriorityStatuses, currentSettings.meetingSignatures, currentSettings.riskCategories, currentSettings.riskStatuses, currentSettings.riskTreatmentStrategies, currentSettings.kpiCategories]);
 
   // Apply body dir when language changes
   useEffect(() => {
@@ -398,7 +435,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
       riskStatuses, setRiskStatuses,
       riskTreatmentStrategies, setRiskTreatmentStrategies,
       kpiCategories, setKpiCategories,
-      schemas, setSchemas
+      schemas, saveSchema, deleteSchema
     }}>
       {isLoaded ? children : null}
     </SettingsContext.Provider>

@@ -125,21 +125,15 @@ import {
   deleteQualityRecord,
   fetchQualityPlans,
   fetchQualityRecords,
-  syncRegistries,
   updateQualityPlan,
   updateQualityRecord,
 } from '../api/quality';
 
 /**
- * Quality records and action plans live in PostgreSQL. The screen's registry
- * schemas are local, so `syncSchemas` first maps them to server registries
- * (creating the missing ones) before any record is read or written.
+ * Quality records and action plans live in PostgreSQL. Registry definitions are
+ * read and written by `SettingsContext` through `src/api/quality.ts`.
  */
 class QualityDatabase {
-  async syncSchemas(schemas: RegistrySchema[]): Promise<void> {
-    await syncRegistries(schemas);
-  }
-
   async getActionPlans(): Promise<ActionPlan[]> {
     return fetchQualityPlans();
   }

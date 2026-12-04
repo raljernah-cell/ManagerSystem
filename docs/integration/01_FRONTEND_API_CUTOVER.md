@@ -113,7 +113,8 @@
 - **الواجهة:** `QualityModule` يقرأ ويكتب عبر `db.syncSchemas/getRecords/getActionPlans/saveRecords/saveActionPlans` (لا `localStorage`)، وقوائم الإدارات من `/reference/org-entities` بدل `initialOrgChart`.
 - **تعديل وحذف:** سجلات الجودة وخطط العمل تُعدَّل عبر `PATCH /quality/records/:id` و`PATCH /quality/plans/:id` وتُحذف عبر `DELETE` بنفس المسار؛ الواجهة تُخفي الأزرار وفق `hasPermission('quality','edit'|'delete')` وتستخدم معرّف الخادم المحفوظ لكل صف.
 - **المزامنة لا تحجب العرض:** إنشاء السجل المرجعي محاولة أفضل-جهد؛ فشل `POST /quality/registries` (403 لمستخدم بلا صلاحية إنشاء، أو رفض schema) يُتجاهل لذلك السجل فقط، وتُحمّل السجلات والخطط كل واحدة على حدة (`Promise.allSettled`) فلا يُخفي فشل أحدهما الآخر.
-- **متبقٍ:** حفظ حقول المنشئ (`quality_registry_fields`) بمسارات مستقلة، وحساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
+- **حقول المنشئ على الخادم (2026-12-04):** صارت تعريفات الحقول تُقرأ وتُكتب عبر `GET/PUT /quality/registries/:id/fields` من جدول `quality_registry_fields`؛ `src/api/quality.ts` يوفّر `fetchRegistrySchemas`/`saveRegistrySchema`/`deleteRegistrySchema`، و`SettingsContext` يحمّلها ويحفظها، و`RegistryBuilder` و`QualityModule` يقرآن منها. أُزيل مفتاح `schemas` من `preferences` (قراءة وحفظاً)، وحُذف `db.syncSchemas`، ويُهيّأ أي سجل قديم بلا حقول من البذرة عند أول تحميل. أُضيف عمودا `categoryLabel`/`ownerLabel` لـ`QualityRegistry` ليحفظ المنشئ التصنيف والمالك.
+- **متبقٍ:** حساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
 - ~~**متبقٍ:** لا يوجد مسار حذف لسجل/خطة من الشاشة~~ — **أُغلق:** أُضيفت أزرار التعديل/الحذف في `QualityModule` وأُبطل هذا البند في `85bb87b`.
 
 ### 3.6 الأرشيف — **الأولوية 3**
@@ -133,7 +134,7 @@
 
 - الخادم: `GET/PATCH /settings`، `/lookups`، `/meeting-rooms`.
 - **منجَز:** `SettingsContext` يقرأ `GET /settings` ويكتب `PATCH /settings` (`src/api/settings.ts`). حقول الهوية صارت أعمدة، وبقية القوائم (تواقيع، حالات، `schemas`، فئات، قوائم المراسلات/الاجتماعات/المخاطر) في عمود `preferences` (JSONB) أُضيف بترحيل `20261204120000_settings_preferences`. حفظ الواجهة متوقف على وجود جلسة (`hasAccessToken`)، وشاشة الدخول تأخذ الاسم والشعار من `/reference/branding` العام.
-- **ملاحظة:** `schemas` ما زالت تُحفظ في `preferences` ولم تُنقل بعد إلى `quality_registries` + `quality_registry_fields`؛ نقلها عمل وظيفي لاحق.
+- **منجَز:** `schemas` لم تعد تُحفظ في `preferences`؛ تعريفات الحقول في `quality_registry_fields` عبر `GET/PUT /quality/registries/:id/fields`، ومصدر الشاشات `SettingsContext` المحمّل من الـAPI (انظر 3.5).
 - **منجَز:** قوائم حالات/أنواع/أولويات المهام انتقلت من `SettingsContext` إلى `GET /reference/lookups` عبر `src/api/taskLookups.ts`، وتقرأ منها الآن `TasksModule` و`TaskSlideOver` و`TaskBoard` و`TaskReportModal` و`TasksAnalytics` و`CreateTaskModal`. تخزين مؤقت واحد لكل جلسة، مع قائمة احتياطية مطابقة للـseed إن تعذّر الاتصال.
 - **منجَز:** تبويبات حالات/أنواع/أولويات المهام في `SystemSettingsModule` تحرّر الآن `POST/PATCH/DELETE /lookups` مباشرة، وحُذفت القوائم الثلاثة من `SettingsContext` (الواجهة والحالة والحفظ في Firestore)، فلم يبقَ لها مصدر مزدوج. الحفظ عبر `refreshTaskLookups()` الذي يجدد التخزين المؤقت ويبلغ كل الشاشات، وتتحدث خرائط `code → UUID` في `TaskContext` عبر `subscribeTaskLookupChanges` بلا إعادة تحميل.
 - **دلالة الحالات من القوائم:** صفوف `task_status` تحمل `metadata.phase` (`todo`, `in_progress`, `completed`, `delayed`, `postponed`, `closed`) في الـseed ويُعاد في `/reference/lookups`. بطاقات KPI في `TasksModule` وتجميع الحالات و`getDateStatus()` تُشتق من هذه الأطوار بدل أكواد مثل `completed` و`cancelled`. صف بلا `metadata.phase` لا يُخمَّن طوره من `code`: يظهر في الإعدادات «بلا طور» ولا يدخل أي مؤشر حتى يُختار له طور.

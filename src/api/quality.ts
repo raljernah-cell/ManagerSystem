@@ -1,5 +1,5 @@
 import { api, Paged } from './client';
-import { RegistrySchema } from '../types';
+import { FieldType, RegistrySchema } from '../types';
 import { loadEmployees, loadOrgEntities } from './reference';
 import type { ActionPlan, DynamicRecord } from '../db/quality';
 
@@ -9,10 +9,31 @@ import type { ActionPlan, DynamicRecord } from '../db/quality';
  * name). Records and action plans carry the client id in `legacyId` too, which
  * keeps the UI ids stable while PostgreSQL owns the primary keys.
  */
+interface ApiRegistryField {
+  id: string;
+  fieldKey: string;
+  label: string;
+  fieldType: string;
+  optionsCsv?: string | null;
+  isRequired: boolean;
+  sortOrder: number;
+}
+
 interface ApiRegistry {
   id: string;
   legacyId?: string | null;
   name: string;
+  iconName?: string | null;
+  includePatientInfo?: boolean;
+  kpiName?: string | null;
+  targetValue?: string | null;
+  categoryLabel?: string | null;
+  ownerLabel?: string | null;
+  numeratorLabel?: string | null;
+  denominatorLabel?: string | null;
+  factor?: string | null;
+  bestDirection?: string | null;
+  fields?: ApiRegistryField[];
 }
 
 interface ApiRecord {
@@ -50,54 +71,136 @@ const schemaIdByRegistry = new Map<string, string>();
 /** UI id (legacyId) → server primary key; also marks what is already persisted. */
 const serverRecordIdByUiId = new Map<string, string>();
 const serverPlanIdByUiId = new Map<string, string>();
-/** Schemas whose registry could not be created (no permission); don't retry every load. */
-const failedRegistrySchemas = new Set<string>();
 
 const optional = (value: string | null | undefined): string | undefined => value ?? undefined;
+const FIELD_TYPES: FieldType[] = ['text', 'number', 'date', 'datetime-local', 'select'];
+
+const toFieldType = (value?: string | null): FieldType =>
+  FIELD_TYPES.includes(value as FieldType) ? (value as FieldType) : 'text';
+
+/** Server row → the shape the quality screen and its builder already use. */
+function toSchema(row: ApiRegistry): RegistrySchema {
+  const uiId = row.legacyId ?? row.id;
+  registryIdBySchema.set(uiId, row.id);
+  schemaIdByRegistry.set(row.id, uiId);
+  return {
+    id: uiId,
+    name: row.name,
+    iconName: row.iconName ?? 'LayoutList',
+    includePatientInfo: Boolean(row.includePatientInfo),
+    kpiName: row.kpiName ?? '',
+    target: row.targetValue ?? '',
+    category: row.categoryLabel ?? '',
+    owner: row.ownerLabel ?? '',
+    bestDirection: row.bestDirection === 'lower' ? 'lower' : 'higher',
+    numerator: optional(row.numeratorLabel),
+    denominator: optional(row.denominatorLabel),
+    factor: optional(row.factor),
+    fields: (row.fields ?? []).map((field) => ({
+      id: field.fieldKey,
+      label: field.label,
+      type: toFieldType(field.fieldType),
+      options: field.optionsCsv ?? '',
+      required: field.isRequired,
+    })),
+  };
+}
+
+function registryPayload(schema: RegistrySchema) {
+  return {
+    legacyId: schema.id,
+    name: schema.name,
+    iconName: schema.iconName,
+    includePatientInfo: Boolean(schema.includePatientInfo),
+    kpiName: schema.kpiName,
+    targetValue: String(schema.target ?? ''),
+    categoryLabel: schema.category || null,
+    ownerLabel: schema.owner || null,
+    numeratorLabel: schema.numerator || null,
+    denominatorLabel: schema.denominator || null,
+    factor: schema.factor || null,
+    bestDirection: schema.bestDirection === 'lower' ? 'lower' : 'higher',
+  };
+}
+
+async function listRegistryRows(): Promise<ApiRegistry[]> {
+  const response = await api.get<Paged<ApiRegistry>>('/quality/registries?pageSize=200&sort=name&order=asc');
+  return response.items ?? [];
+}
+
+async function putFields(registryId: string, schema: RegistrySchema): Promise<ApiRegistryField[]> {
+  const response = await api.put<{ items: ApiRegistryField[] }>(`/quality/registries/${registryId}/fields`, {
+    fields: schema.fields.map((field) => ({
+      key: field.id,
+      label: field.label,
+      type: field.type,
+      options: field.options ?? '',
+      required: Boolean(field.required),
+    })),
+  });
+  return response.items ?? [];
+}
 
 /**
- * Creates the server registries that the client-side schemas do not have yet.
- * Best-effort: a user who may view quality but not create registries still
- * gets the existing records and plans, so a failed write never hides data.
+ * Reads the registry schemas from PostgreSQL. A fresh install (or one that
+ * still only has `preferences.schemas`) is seeded from `seeds` once, and a
+ * registry whose field list is empty inherits the matching seed fields.
  */
-export async function syncRegistries(schemas: RegistrySchema[]): Promise<void> {
-  let rows: ApiRegistry[];
-  try {
-    const response = await api.get<Paged<ApiRegistry>>('/quality/registries?pageSize=200');
-    rows = response.items ?? [];
-  } catch (error) {
-    console.warn('quality registries unavailable; keeping existing records', error);
-    return;
-  }
-  const byLegacy = new Map(rows.filter((row) => row.legacyId).map((row) => [row.legacyId as string, row]));
-  const byName = new Map(rows.map((row) => [row.name, row]));
+export async function fetchRegistrySchemas(seeds: RegistrySchema[] = []): Promise<RegistrySchema[]> {
+  let rows = await listRegistryRows();
+  const seedFor = (row: ApiRegistry) => seeds.find((seed) => seed.id === row.legacyId || seed.name === row.name);
+  let mutated = false;
 
-  for (const schema of schemas) {
-    if (failedRegistrySchemas.has(schema.id)) continue;
-    const match = byLegacy.get(schema.id) ?? byName.get(schema.name);
-    if (match) {
-      registryIdBySchema.set(schema.id, match.id);
-      schemaIdByRegistry.set(match.id, schema.id);
-      continue;
+  if (rows.length === 0) {
+    for (const seed of seeds) {
+      const created = await api.post<ApiRegistry>('/quality/registries', registryPayload(seed));
+      if (seed.fields.length) await putFields(created.id, seed);
+      mutated = true;
     }
-    try {
-      const created = await api.post<ApiRegistry>('/quality/registries', {
-        legacyId: schema.id,
-        name: schema.name,
-        kpiName: schema.kpiName,
-        targetValue: String(schema.target ?? ''),
-        bestDirection: schema.bestDirection ?? 'higher',
-        includePatientInfo: Boolean(schema.includePatientInfo),
-        iconName: schema.iconName,
-      });
-      registryIdBySchema.set(schema.id, created.id);
-      schemaIdByRegistry.set(created.id, schema.id);
-    } catch (error) {
-      // No create permission (or a rejected schema): skip only this registry.
-      failedRegistrySchemas.add(schema.id);
-      console.warn(`could not create registry «${schema.name}»`, error);
+  } else {
+    for (const row of rows) {
+      const seed = seedFor(row);
+      if (!seed) continue;
+      let changed = false;
+      if ((row.fields?.length ?? 0) === 0 && seed.fields.length) {
+        await putFields(row.id, seed);
+        changed = true;
+      }
+      if (!row.categoryLabel || !row.ownerLabel) {
+        await api.patch<ApiRegistry>(`/quality/registries/${row.id}`, {
+          categoryLabel: row.categoryLabel ?? (seed.category || null),
+          ownerLabel: row.ownerLabel ?? (seed.owner || null),
+        });
+        changed = true;
+      }
+      if (changed) mutated = true;
     }
   }
+
+  if (mutated) rows = await listRegistryRows();
+  return rows.map(toSchema);
+}
+
+/** Creates or updates a registry and replaces its field list atomically. */
+export async function saveRegistrySchema(schema: RegistrySchema): Promise<RegistrySchema> {
+  const rows = await listRegistryRows();
+  const existing = rows.find((row) => row.legacyId === schema.id) ?? rows.find((row) => row.name === schema.name);
+
+  const saved = existing
+    ? await api.patch<ApiRegistry>(`/quality/registries/${existing.id}`, registryPayload(schema))
+    : await api.post<ApiRegistry>('/quality/registries', registryPayload(schema));
+
+  const fields = await putFields(saved.id, schema);
+  return toSchema({ ...saved, fields });
+}
+
+export async function deleteRegistrySchema(schemaId: string): Promise<void> {
+  const rows = await listRegistryRows();
+  const existing = rows.find((row) => row.legacyId === schemaId);
+  if (!existing) return;
+  await api.delete(`/quality/registries/${existing.id}`);
+  registryIdBySchema.delete(schemaId);
+  schemaIdByRegistry.delete(existing.id);
 }
 
 async function orgNames(): Promise<Map<string, string>> {
