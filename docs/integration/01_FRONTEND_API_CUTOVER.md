@@ -109,6 +109,7 @@
 - الخادم: `/quality/registries` و`/quality/records` و`/quality/plans`.
 - **ربط السجلات المحلية بالخادم:** `src/api/quality.ts` يطابق كل `RegistrySchema` مع صف `quality_registries` عبر `legacyId` (ثم الاسم)، وينشئ الصفوف الناقصة تلقائياً. السجلات وخطط العمل تحمل معرّف الواجهة في `legacyId` أيضاً، والسجل يُنشأ بـ`registryId` + `orgEntityId` (اسم القسم من `/reference/org-entities`) و`fieldValues`.
 - **الواجهة:** `QualityModule` يقرأ ويكتب عبر `db.syncSchemas/getRecords/getActionPlans/saveRecords/saveActionPlans` (لا `localStorage`)، وقوائم الإدارات من `/reference/org-entities` بدل `initialOrgChart`.
+- **المزامنة لا تحجب العرض:** إنشاء السجل المرجعي محاولة أفضل-جهد؛ فشل `POST /quality/registries` (403 لمستخدم بلا صلاحية إنشاء، أو رفض schema) يُتجاهل لذلك السجل فقط، وتُحمّل السجلات والخطط كل واحدة على حدة (`Promise.allSettled`) فلا يُخفي فشل أحدهما الآخر.
 - **متبقٍ:** حفظ حقول المنشئ (`quality_registry_fields`) بمسارات مستقلة، وحساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
 - **متبقٍ:** لا يوجد مسار حذف لسجل/خطة من الشاشة (الـAPI يدعم `DELETE`، والواجهة لا تعرضه).
 

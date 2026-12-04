@@ -22,20 +22,26 @@ export const QualityModule: React.FC = () => {
   const [isLoadingDb, setIsLoadingDb] = useState(true);
 
   // DB Initialization: map the local schemas to server registries, then load.
+  // Registry creation is best-effort (a read-only user cannot create one), and
+  // neither list may be hidden because the other failed to load.
   useEffect(() => {
     let active = true;
     const initDb = async () => {
       try {
         await db.syncSchemas(schemas);
-        const [loadedRecords, loadedPlans] = await Promise.all([db.getRecords(), db.getActionPlans()]);
-        if (!active) return;
-        setRecords(loadedRecords);
-        setActionPlans(loadedPlans);
       } catch (e) {
-        console.error("Failed to load DB", e);
-      } finally {
-        if (active) setIsLoadingDb(false);
+        console.warn('quality schema sync failed; loading existing data', e);
       }
+      const [loadedRecords, loadedPlans] = await Promise.allSettled([
+        db.getRecords(),
+        db.getActionPlans(),
+      ]);
+      if (!active) return;
+      if (loadedRecords.status === 'fulfilled') setRecords(loadedRecords.value);
+      else console.error('Failed to load quality records', loadedRecords.reason);
+      if (loadedPlans.status === 'fulfilled') setActionPlans(loadedPlans.value);
+      else console.error('Failed to load quality plans', loadedPlans.reason);
+      setIsLoadingDb(false);
     };
     void initDb();
     return () => {

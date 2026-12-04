@@ -49,34 +49,53 @@ const registryIdBySchema = new Map<string, string>();
 const schemaIdByRegistry = new Map<string, string>();
 const persistedRecordIds = new Set<string>();
 const persistedPlanIds = new Set<string>();
+/** Schemas whose registry could not be created (no permission); don't retry every load. */
+const failedRegistrySchemas = new Set<string>();
 
 const optional = (value: string | null | undefined): string | undefined => value ?? undefined;
 
-/** Creates the server registries that the client-side schemas do not have yet. */
+/**
+ * Creates the server registries that the client-side schemas do not have yet.
+ * Best-effort: a user who may view quality but not create registries still
+ * gets the existing records and plans, so a failed write never hides data.
+ */
 export async function syncRegistries(schemas: RegistrySchema[]): Promise<void> {
-  const response = await api.get<Paged<ApiRegistry>>('/quality/registries?pageSize=200');
-  const rows = response.items ?? [];
+  let rows: ApiRegistry[];
+  try {
+    const response = await api.get<Paged<ApiRegistry>>('/quality/registries?pageSize=200');
+    rows = response.items ?? [];
+  } catch (error) {
+    console.warn('quality registries unavailable; keeping existing records', error);
+    return;
+  }
   const byLegacy = new Map(rows.filter((row) => row.legacyId).map((row) => [row.legacyId as string, row]));
   const byName = new Map(rows.map((row) => [row.name, row]));
 
   for (const schema of schemas) {
+    if (failedRegistrySchemas.has(schema.id)) continue;
     const match = byLegacy.get(schema.id) ?? byName.get(schema.name);
     if (match) {
       registryIdBySchema.set(schema.id, match.id);
       schemaIdByRegistry.set(match.id, schema.id);
       continue;
     }
-    const created = await api.post<ApiRegistry>('/quality/registries', {
-      legacyId: schema.id,
-      name: schema.name,
-      kpiName: schema.kpiName,
-      targetValue: String(schema.target ?? ''),
-      bestDirection: schema.bestDirection ?? 'higher',
-      includePatientInfo: Boolean(schema.includePatientInfo),
-      iconName: schema.iconName,
-    });
-    registryIdBySchema.set(schema.id, created.id);
-    schemaIdByRegistry.set(created.id, schema.id);
+    try {
+      const created = await api.post<ApiRegistry>('/quality/registries', {
+        legacyId: schema.id,
+        name: schema.name,
+        kpiName: schema.kpiName,
+        targetValue: String(schema.target ?? ''),
+        bestDirection: schema.bestDirection ?? 'higher',
+        includePatientInfo: Boolean(schema.includePatientInfo),
+        iconName: schema.iconName,
+      });
+      registryIdBySchema.set(schema.id, created.id);
+      schemaIdByRegistry.set(created.id, schema.id);
+    } catch (error) {
+      // No create permission (or a rejected schema): skip only this registry.
+      failedRegistrySchemas.add(schema.id);
+      console.warn(`could not create registry «${schema.name}»`, error);
+    }
   }
 }
 
