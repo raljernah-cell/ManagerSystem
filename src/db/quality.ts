@@ -121,9 +121,13 @@ export const yearlyDataDb = [
 import {
   createQualityPlan,
   createQualityRecord,
+  deleteQualityPlan,
+  deleteQualityRecord,
   fetchQualityPlans,
   fetchQualityRecords,
   syncRegistries,
+  updateQualityPlan,
+  updateQualityRecord,
 } from '../api/quality';
 
 /**
@@ -160,6 +164,32 @@ class QualityDatabase {
       saved.push(await createQualityRecord(record));
     }
     return saved;
+  }
+
+  /** Updates an existing record via PATCH and returns the refreshed list. */
+  async updateRecord(record: DynamicRecord): Promise<DynamicRecord[]> {
+    const updated = await updateQualityRecord(record);
+    const current = await fetchQualityRecords();
+    return current.map((row) => (row.id === updated.id ? updated : row));
+  }
+
+  /** Deletes a record via DELETE and returns the refreshed list. */
+  async deleteRecord(recordId: string): Promise<DynamicRecord[]> {
+    await deleteQualityRecord(recordId);
+    return fetchQualityRecords();
+  }
+
+  /** Updates an existing action plan via PATCH and returns the refreshed list. */
+  async updateActionPlan(plan: ActionPlan): Promise<ActionPlan[]> {
+    const updated = await updateQualityPlan(plan);
+    const current = await fetchQualityPlans();
+    return current.map((row) => (row.id === updated.id ? updated : row));
+  }
+
+  /** Deletes an action plan via DELETE and returns the refreshed list. */
+  async deleteActionPlan(planId: string): Promise<ActionPlan[]> {
+    await deleteQualityPlan(planId);
+    return fetchQualityPlans();
   }
 }
 

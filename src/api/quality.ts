@@ -49,6 +49,9 @@ const registryIdBySchema = new Map<string, string>();
 const schemaIdByRegistry = new Map<string, string>();
 const persistedRecordIds = new Set<string>();
 const persistedPlanIds = new Set<string>();
+/** UI id (legacyId) → server primary key, used by PATCH and DELETE. */
+const serverRecordIdByUiId = new Map<string, string>();
+const serverPlanIdByUiId = new Map<string, string>();
 /** Schemas whose registry could not be created (no permission); don't retry every load. */
 const failedRegistrySchemas = new Set<string>();
 
@@ -122,6 +125,7 @@ export async function fetchQualityRecords(): Promise<DynamicRecord[]> {
   return (response.items ?? []).map((row) => {
     const uiId = row.legacyId ?? row.id;
     persistedRecordIds.add(uiId);
+    serverRecordIdByUiId.set(uiId, row.id);
     return {
       id: uiId,
       schemaId: schemaIdFor(row),
@@ -152,6 +156,7 @@ export async function fetchQualityPlans(): Promise<ActionPlan[]> {
   return (response.items ?? []).map((row) => {
     const uiId = row.legacyId ?? row.id;
     persistedPlanIds.add(uiId);
+    serverPlanIdByUiId.set(uiId, row.id);
     return {
       id: uiId,
       schemaId: schemaIdFor(row),
@@ -187,7 +192,38 @@ export async function createQualityRecord(record: DynamicRecord): Promise<Dynami
   });
   const uiId = created.legacyId ?? record.id;
   persistedRecordIds.add(uiId);
+  serverRecordIdByUiId.set(uiId, created.id);
   return { ...record, id: uiId };
+}
+
+export async function updateQualityRecord(record: DynamicRecord): Promise<DynamicRecord> {
+  const serverId = serverRecordIdByUiId.get(record.id);
+  if (!serverId) throw new Error('هذا السجل غير محفوظ على الخادم بعد، أعد تحميل الشاشة.');
+  const registryId = registryIdBySchema.get(record.schemaId);
+  if (!registryId) throw new Error('سجل الجودة غير مربوط بالخادم بعد، أعد تحميل الشاشة.');
+  const orgEntityId = await orgIdForName(record.department);
+  if (!orgEntityId) throw new Error(`القسم «${record.department}» غير موجود في الهيكل التنظيمي.`);
+
+  await api.patch<ApiRecord>(`/quality/records/${serverId}`, {
+    registryId,
+    orgEntityId,
+    patientName: record.patientName || null,
+    mrn: record.mrn || null,
+    gender: record.gender || null,
+    age: record.age || null,
+    ageUnit: record.ageUnit || null,
+    diagnosis: record.diagnosis || null,
+    fieldValues: record.data ?? {},
+  });
+  return record;
+}
+
+export async function deleteQualityRecord(recordId: string): Promise<void> {
+  const serverId = serverRecordIdByUiId.get(recordId);
+  if (!serverId) throw new Error('هذا السجل غير محفوظ على الخادم بعد، أعد تحميل الشاشة.');
+  await api.delete(`/quality/records/${serverId}`);
+  serverRecordIdByUiId.delete(recordId);
+  persistedRecordIds.delete(recordId);
 }
 
 export async function createQualityPlan(plan: ActionPlan): Promise<ActionPlan> {
@@ -211,5 +247,36 @@ export async function createQualityPlan(plan: ActionPlan): Promise<ActionPlan> {
   });
   const uiId = created.legacyId ?? plan.id;
   persistedPlanIds.add(uiId);
+  serverPlanIdByUiId.set(uiId, created.id);
   return { ...plan, id: uiId };
+}
+
+export async function updateQualityPlan(plan: ActionPlan): Promise<ActionPlan> {
+  const serverId = serverPlanIdByUiId.get(plan.id);
+  if (!serverId) throw new Error('هذه الخطة غير محفوظة على الخادم بعد، أعد تحميل الشاشة.');
+  const registryId = registryIdBySchema.get(plan.schemaId);
+  if (!registryId) throw new Error('المؤشر غير مربوط بالخادم بعد، أعد تحميل الشاشة.');
+  const orgEntityId = await orgIdForName(plan.department);
+  if (!orgEntityId) throw new Error(`القسم «${plan.department}» غير موجود في الهيكل التنظيمي.`);
+
+  const employees = await loadEmployees();
+  const assignee = employees.find((employee) => employee.name === plan.assignedTo);
+  await api.patch<ApiPlan>(`/quality/plans/${serverId}`, {
+    registryId,
+    orgEntityId,
+    identifiedGap: plan.identifiedGap,
+    actionSteps: plan.actionSteps,
+    assignedEmployeeId: assignee?.id ?? null,
+    dueDate: plan.dueDate,
+    status: planStatusTo(plan.status),
+  });
+  return plan;
+}
+
+export async function deleteQualityPlan(planId: string): Promise<void> {
+  const serverId = serverPlanIdByUiId.get(planId);
+  if (!serverId) throw new Error('هذه الخطة غير محفوظة على الخادم بعد، أعد تحميل الشاشة.');
+  await api.delete(`/quality/plans/${serverId}`);
+  serverPlanIdByUiId.delete(planId);
+  persistedPlanIds.delete(planId);
 }

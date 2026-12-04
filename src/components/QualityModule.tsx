@@ -3,6 +3,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as Rechart
 import { ArrowUp, ShieldCheck, PlusCircle, FileSpreadsheet, ActivitySquare, UserMinus, FileWarning, X, Settings, Plus, Trash2, Edit2, Save, Activity, LayoutList, Printer } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { useOrgEntities } from '../api/reference';
+import { useAuth } from '../context/AuthContext';
 import { ActionPlan, DynamicRecord, db, initialRecordsDb, yearlyDataDb } from '../db/quality';
 import { RegistrySchema, RegistryField, FieldType } from '../types';
 
@@ -11,12 +12,21 @@ const iconMap: Record<string, React.FC<any>> = {
   UserMinus, FileWarning, ActivitySquare, ShieldCheck, Activity, LayoutList
 };
 
+const planStatusLabels: Record<ActionPlan['status'], string> = {
+  pending: 'قيد الانتظار',
+  'in-progress': 'قيد التنفيذ',
+  completed: 'مكتملة',
+};
+
 export const QualityModule: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'daily-entry' | 'registries' | 'kpis' | 'results' | 'settings'>('dashboard');
   
   // App State
   const { schemas, setSchemas } = useSettings();
   const { departments: orgEntities } = useOrgEntities();
+  const { hasPermission } = useAuth();
+  const canEditQuality = hasPermission('quality', 'edit');
+  const canDeleteQuality = hasPermission('quality', 'delete');
   const [records, setRecords] = useState<DynamicRecord[]>([]);
   const [actionPlans, setActionPlans] = useState<ActionPlan[]>([]);
   const [isLoadingDb, setIsLoadingDb] = useState(true);
@@ -51,6 +61,7 @@ export const QualityModule: React.FC = () => {
 
   // Modals
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [activeKpiForPlan, setActiveKpiForPlan] = useState<{schemaId: string, name: string, gap: string} | null>(null);
   const [planFormData, setPlanFormData] = useState<Partial<ActionPlan>>({});
   
@@ -77,6 +88,7 @@ export const QualityModule: React.FC = () => {
   // Registries View State
   const [activeSchemaId, setActiveSchemaId] = useState<string>(schemas[0]?.id || '');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [baseFormData, setBaseFormData] = useState<Partial<DynamicRecord>>({});
   const [recordData, setRecordData] = useState<Record<string, any>>({});
 
@@ -94,17 +106,45 @@ export const QualityModule: React.FC = () => {
     if (schemaId) {
       setActiveSchemaId(schemaId);
     }
+    setEditingRecordId(null);
     setBaseFormData({});
     setRecordData({});
     setIsModalOpen(true);
+  };
+
+  const handleEditRecord = (record: DynamicRecord) => {
+    setActiveSchemaId(record.schemaId);
+    setEditingRecordId(record.id);
+    setBaseFormData({
+      department: record.department,
+      patientName: record.patientName,
+      mrn: record.mrn,
+      gender: record.gender,
+      age: record.age,
+      ageUnit: record.ageUnit,
+      diagnosis: record.diagnosis,
+    });
+    setRecordData({ ...record.data });
+    setIsModalOpen(true);
+  };
+
+  const handleDeleteRecord = (record: DynamicRecord) => {
+    if (!confirm(`هل أنت متأكد من حذف السجل «${record.id}»؟`)) return;
+    void (async () => {
+      try {
+        setRecords(await db.deleteRecord(record.id));
+      } catch (error) {
+        alert(error instanceof Error ? error.message : 'تعذر حذف السجل، يرجى المحاولة مرة أخرى.');
+      }
+    })();
   };
 
   const handleSaveRecord = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSchema) return;
 
-    const newRecord: DynamicRecord = {
-      id: `REC-${Date.now().toString().slice(-5)}`,
+    const record: DynamicRecord = {
+      id: editingRecordId ?? `REC-${Date.now().toString().slice(-5)}`,
       schemaId: activeSchema.id,
       department: baseFormData.department || '',
       patientName: baseFormData.patientName,
@@ -114,13 +154,16 @@ export const QualityModule: React.FC = () => {
       ageUnit: baseFormData.ageUnit,
       diagnosis: baseFormData.diagnosis,
       data: recordData,
-      createdAt: new Date().toISOString()
+      createdAt: records.find(r => r.id === editingRecordId)?.createdAt ?? new Date().toISOString()
     };
     
     void (async () => {
       try {
-        setRecords(await db.saveRecords([newRecord, ...records]));
+        setRecords(editingRecordId
+          ? await db.updateRecord(record)
+          : await db.saveRecords([record, ...records]));
         setIsModalOpen(false);
+        setEditingRecordId(null);
       } catch (error) {
         alert(error instanceof Error ? error.message : 'تعذر حفظ السجل، يرجى المحاولة مرة أخرى.');
       }
@@ -128,31 +171,54 @@ export const QualityModule: React.FC = () => {
   };
 
   const handleOpenPlanModal = (schema: RegistrySchema, gap: string) => {
+    setEditingPlanId(null);
     setActiveKpiForPlan({ schemaId: schema.id, name: schema.kpiName, gap });
     setPlanFormData({ identifiedGap: `انحراف بنسبة ${gap} عن المستهدف (${schema.target})` });
     setIsPlanModalOpen(true);
+  };
+
+  const handleEditPlan = (plan: ActionPlan) => {
+    const schema = schemas.find(s => s.id === plan.schemaId);
+    setEditingPlanId(plan.id);
+    setActiveKpiForPlan({ schemaId: plan.schemaId, name: schema?.kpiName ?? plan.schemaId, gap: plan.identifiedGap });
+    setPlanFormData({ ...plan });
+    setIsPlanModalOpen(true);
+  };
+
+  const handleDeletePlan = (plan: ActionPlan) => {
+    if (!confirm('هل أنت متأكد من حذف خطة العمل هذه؟')) return;
+    void (async () => {
+      try {
+        setActionPlans(await db.deleteActionPlan(plan.id));
+      } catch (error) {
+        alert(error instanceof Error ? error.message : 'تعذر حذف خطة العمل، يرجى المحاولة مرة أخرى.');
+      }
+    })();
   };
 
   const handleSavePlan = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeKpiForPlan) return;
     
-    const newPlan: ActionPlan = {
-      id: `PLN-${Date.now().toString().slice(-4)}`,
+    const plan: ActionPlan = {
+      id: editingPlanId ?? `PLN-${Date.now().toString().slice(-4)}`,
       schemaId: activeKpiForPlan.schemaId,
       department: planFormData.department || '',
       identifiedGap: planFormData.identifiedGap || '',
       actionSteps: planFormData.actionSteps || '',
       assignedTo: planFormData.assignedTo || '',
       dueDate: planFormData.dueDate || '',
-      status: 'pending',
-      createdAt: new Date().toISOString()
+      status: planFormData.status ?? 'pending',
+      createdAt: actionPlans.find(p => p.id === editingPlanId)?.createdAt ?? new Date().toISOString()
     };
     
     void (async () => {
       try {
-        setActionPlans(await db.saveActionPlans([...actionPlans, newPlan]));
+        setActionPlans(editingPlanId
+          ? await db.updateActionPlan(plan)
+          : await db.saveActionPlans([...actionPlans, plan]));
         setIsPlanModalOpen(false);
+        setEditingPlanId(null);
         setActiveKpiForPlan(null);
         setPlanFormData({});
       } catch (error) {
@@ -500,6 +566,65 @@ export const QualityModule: React.FC = () => {
             </div>
           </div>
           <div className="overflow-y-auto flex-1 p-6 space-y-8 bg-slate-50/50">
+            {actionPlans.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print:hidden">
+                <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-3">
+                  <div className="w-1.5 h-5 bg-amber-400 rounded-full"></div>
+                  <h3 className="text-base font-black text-slate-800">خطط العمل التطويرية</h3>
+                  <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold">{actionPlans.length}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right border-collapse min-w-[1000px]">
+                    <thead className="bg-slate-50 text-[10px] text-slate-500 uppercase tracking-wider font-black whitespace-nowrap">
+                      <tr>
+                        <th className="px-5 py-3 border-b border-slate-200">المؤشر</th>
+                        <th className="px-5 py-3 border-b border-slate-200">القسم</th>
+                        <th className="px-5 py-3 border-b border-slate-200">الفجوة المرصودة</th>
+                        <th className="px-5 py-3 border-b border-slate-200">المسؤول</th>
+                        <th className="px-5 py-3 border-b border-slate-200 text-center">الاستحقاق</th>
+                        <th className="px-5 py-3 border-b border-slate-200 text-center">الحالة</th>
+                        <th className="px-5 py-3 border-b border-slate-200 text-center">إجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                      {actionPlans.map(plan => {
+                        const schema = schemas.find(s => s.id === plan.schemaId);
+                        return (
+                          <tr key={plan.id} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="px-5 py-4 font-black text-slate-800 whitespace-nowrap">{schema?.name ?? plan.schemaId}</td>
+                            <td className="px-5 py-4 font-bold text-slate-600 whitespace-nowrap">{plan.department}</td>
+                            <td className="px-5 py-4 text-slate-600 max-w-[220px] truncate" title={plan.identifiedGap}>{plan.identifiedGap}</td>
+                            <td className="px-5 py-4 font-bold text-slate-600 whitespace-nowrap">{plan.assignedTo || '-'}</td>
+                            <td className="px-5 py-4 text-center font-mono text-slate-600 whitespace-nowrap">{plan.dueDate || '-'}</td>
+                            <td className="px-5 py-4 text-center whitespace-nowrap">
+                              <span className={`inline-flex px-2.5 py-1 rounded-lg text-[10px] font-black ${
+                                plan.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : plan.status === 'in-progress' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'
+                              }`}>
+                                {planStatusLabels[plan.status]}
+                              </span>
+                            </td>
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              <div className="flex items-center justify-center gap-1">
+                                {canEditQuality && (
+                                  <button onClick={() => handleEditPlan(plan)} title="تعديل الخطة" className="p-2 text-slate-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
+                                    <Edit2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                                {canDeleteQuality && (
+                                  <button onClick={() => handleDeletePlan(plan)} title="حذف الخطة" className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
             {schemas.length === 0 ? (
               <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200">لا توجد مؤشرات، يرجى بناء سجل من الإعدادات</div>
             ) : (
@@ -650,6 +775,9 @@ export const QualityModule: React.FC = () => {
                           {activeSchema.fields.map(field => (
                             <th key={field.id} className="px-5 py-4">{field.label}</th>
                           ))}
+                          {(canEditQuality || canDeleteQuality) && (
+                            <th className="px-5 py-4 text-center print:hidden">إجراءات</th>
+                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs text-slate-700 bg-white">
@@ -673,11 +801,27 @@ export const QualityModule: React.FC = () => {
                                 {record.data[field.id] || '-'}
                               </td>
                             ))}
+                            {(canEditQuality || canDeleteQuality) && (
+                              <td className="px-5 py-4 whitespace-nowrap print:hidden">
+                                <div className="flex items-center justify-center gap-1">
+                                  {canEditQuality && (
+                                    <button onClick={() => handleEditRecord(record)} title="تعديل السجل" className="p-2 text-slate-400 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
+                                      <Edit2 className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                  {canDeleteQuality && (
+                                    <button onClick={() => handleDeleteRecord(record)} title="حذف السجل" className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            )}
                           </tr>
                         ))}
                         {filteredRecords.length === 0 && (
                           <tr>
-                            <td colSpan={10} className="px-5 py-16 text-center text-slate-400 font-medium">لا توجد حالات مدخلة في هذا السجل حتى الآن</td>
+                            <td colSpan={20} className="px-5 py-16 text-center text-slate-400 font-medium">لا توجد حالات مدخلة في هذا السجل حتى الآن</td>
                           </tr>
                         )}
                       </tbody>
@@ -696,7 +840,7 @@ export const QualityModule: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
               <h2 className="text-lg font-black text-slate-800">
-                إضافة سجل جديد - {activeSchema.name}
+                {editingRecordId ? 'تعديل السجل' : 'إضافة سجل جديد'} - {activeSchema.name}
               </h2>
               <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-rose-500 transition-colors p-1"><X className="w-5 h-5" /></button>
             </div>
@@ -799,7 +943,7 @@ export const QualityModule: React.FC = () => {
             <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
               <button type="button" onClick={() => setIsModalOpen(false)} className="px-6 py-2.5 text-sm font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors">إلغاء</button>
               <button type="submit" form="dynamic-registry-form" className="px-8 py-2.5 text-sm font-black text-white bg-primary-600 hover:bg-primary-700 rounded-xl shadow-sm transition-colors">
-                حفظ الحالة
+                {editingRecordId ? 'حفظ التعديلات' : 'حفظ الحالة'}
               </button>
             </div>
           </div>
@@ -811,7 +955,7 @@ export const QualityModule: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
               <h2 className="text-lg font-black text-slate-800">
-                خطة تطوير الأداء (Action Plan) - {activeKpiForPlan.name}
+                {editingPlanId ? 'تعديل خطة التطوير' : 'خطة تطوير الأداء (Action Plan)'} - {activeKpiForPlan.name}
               </h2>
               <button onClick={() => setIsPlanModalOpen(false)} className="text-slate-400 hover:text-rose-500 transition-colors p-1"><X className="w-5 h-5" /></button>
             </div>
@@ -848,15 +992,30 @@ export const QualityModule: React.FC = () => {
                     <label className="text-[11px] font-black text-slate-500 uppercase">تاريخ الإنجاز المستهدف (Due Date)</label>
                     <input required type="date" value={planFormData.dueDate || ''} onChange={e => setPlanFormData({...planFormData, dueDate: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-700 outline-none focus:border-primary-500" />
                   </div>
+                  {editingPlanId && (
+                    <div className="space-y-2">
+                      <label className="text-[11px] font-black text-slate-500 uppercase">حالة الخطة</label>
+                      <select value={planFormData.status || 'pending'} onChange={e => setPlanFormData({...planFormData, status: e.target.value as ActionPlan['status']})} className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-primary-500">
+                        <option value="pending">قيد الانتظار</option>
+                        <option value="in-progress">قيد التنفيذ</option>
+                        <option value="completed">مكتملة</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
               </form>
             </div>
             
             <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
+              {editingPlanId && canDeleteQuality && (
+                <button type="button" onClick={() => { const plan = actionPlans.find(p => p.id === editingPlanId); if (!plan) return; setIsPlanModalOpen(false); handleDeletePlan(plan); }} className="mr-auto px-4 py-2.5 text-sm font-bold text-rose-600 bg-white border border-rose-200 hover:bg-rose-50 rounded-xl transition-colors flex items-center gap-2">
+                  <Trash2 className="w-4 h-4" /> حذف الخطة
+                </button>
+              )}
               <button type="button" onClick={() => setIsPlanModalOpen(false)} className="px-6 py-2.5 text-sm font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors">إلغاء</button>
               <button type="submit" form="action-plan-form" className="px-8 py-2.5 text-sm font-black text-white bg-primary-600 hover:bg-primary-700 rounded-xl shadow-sm transition-colors">
-                حفظ خطة التطوير
+                {editingPlanId ? 'حفظ التعديلات' : 'حفظ خطة التطوير'}
               </button>
             </div>
           </div>
