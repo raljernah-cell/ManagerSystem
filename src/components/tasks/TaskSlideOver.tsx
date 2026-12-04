@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Task, Attachment } from '../../types';
+import { Task } from '../../types';
 import { useEmployees, useOrgEntities } from '../../api/reference';
-import { downloadFile, formatBytes, linkFile, listAttachments, uploadFile, type ApiAttachment } from '../../api/storage';
+import { deleteFile, downloadFile, formatBytes, linkFile, listAttachments, uploadFile, type ApiAttachment, type ApiFile } from '../../api/storage';
 import { useAuth } from '../../context/AuthContext';
 import { Calendar, User, Clock, CheckCircle2, MessageSquare, History, Paperclip, X, AlertTriangle, ListChecks, FileText, Download, Lock } from 'lucide-react';
 import { Trash2, Plus } from 'lucide-react';
@@ -36,7 +36,11 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
   // server truth after each save, so this list always holds real server ids.
   const subTasks = task.subTasks ?? [];
   const [newComment, setNewComment] = useState('');
-  const [newCommentAttachments, setNewCommentAttachments] = useState<Attachment[]>([]);
+  // Files are uploaded first; the server links them to the comment it creates,
+  // because a comment id only exists after that write.
+  const [newCommentFiles, setNewCommentFiles] = useState<ApiFile[]>([]);
+  const [isUploadingCommentFiles, setIsUploadingCommentFiles] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [newSubTaskTitle, setNewSubTaskTitle] = useState('');
   const [newSubTaskAssignee, setNewSubTaskAssignee] = useState('');
@@ -46,8 +50,7 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
   const [attachments, setAttachments] = useState<ApiAttachment[]>([]);
   const [attachBusy, setAttachBusy] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
-  // Comment attachments are still session-only, so they keep the legacy preview.
-  const [viewingFile, setViewingFile] = useState<{ name: string; type?: string } | null>(null);
+
 
   useEffect(() => {
     let active = true;
@@ -145,26 +148,39 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
   };
 
   const handleAddComment = () => {
-    // Attachments are not uploaded yet, so a comment without text has nothing
-    // that could be saved on the server.
-    if (!newComment.trim() || !onUpdate) return;
-    
+    if ((!newComment.trim() && newCommentFiles.length === 0) || !onUpdate) return;
+
     const updatedTask = {
       ...task,
       comments: [
         {
           id: `c${Date.now()}`,
           user: currentUser?.name,
-          text: newComment,
+          text: newComment.trim(),
           date: new Date().toISOString().split('T')[0],
-          attachments: newCommentAttachments.length > 0 ? newCommentAttachments : undefined
+          attachmentFileIds: newCommentFiles.map((file) => file.id),
         },
         ...(task.comments || [])
       ]
     };
     onUpdate(updatedTask);
     setNewComment('');
-    setNewCommentAttachments([]);
+    setNewCommentFiles([]);
+    setCommentError(null);
+  };
+
+  const handleCommentFiles = async (files: FileList) => {
+    setIsUploadingCommentFiles(true);
+    setCommentError(null);
+    try {
+      const uploaded: ApiFile[] = [];
+      for (const file of Array.from(files)) uploaded.push(await uploadFile(file));
+      setNewCommentFiles((current) => [...current, ...uploaded]);
+    } catch (error) {
+      setCommentError(error instanceof Error ? error.message : 'تعذر رفع الملف');
+    } finally {
+      setIsUploadingCommentFiles(false);
+    }
   };
 
   const handleEscalate = () => {
@@ -532,54 +548,54 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                   placeholder="أضف تعليقاً أو تحديثاً للحالة..."
                 ></textarea>
                 
-                {newCommentAttachments.length > 0 && (
+                {commentError && (
+                  <p className="text-[10px] font-bold text-red-600 mt-1">{commentError}</p>
+                )}
+
+                {newCommentFiles.length > 0 && (
                   <div className="flex flex-wrap gap-2 mt-2">
-                    {newCommentAttachments.map(att => (
-                      <div key={att.id} className="flex items-center gap-2 bg-slate-100 px-2 py-1.5 rounded-md text-[10px] border border-slate-200">
+                    {newCommentFiles.map(file => (
+                      <div key={file.id} className="flex items-center gap-2 bg-slate-100 px-2 py-1.5 rounded-md text-[10px] border border-slate-200">
                         <FileText className="w-3 h-3 text-slate-500" />
-                        <span className="text-slate-700 font-medium truncate max-w-[120px]">{att.name}</span>
-                        <button 
-                          onClick={() => setNewCommentAttachments(prev => prev.filter(a => a.id !== att.id))}
+                        <span className="text-slate-700 font-medium truncate max-w-[120px]">{file.originalName}</span>
+                        <span className="text-slate-400">{formatBytes(file.sizeBytes)}</span>
+                        <button
+                          onClick={() => {
+                            setNewCommentFiles(prev => prev.filter(item => item.id !== file.id));
+                            void deleteFile(file.id).catch(() => undefined);
+                          }}
                           className="text-slate-400 hover:text-red-500 mr-1"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       </div>
                     ))}
-                    <p className="text-[10px] font-bold text-amber-600">
-                      رفع المرفقات غير مدعوم بعد: لن يُحفظ إلا نص التعليق.
-                    </p>
                   </div>
                 )}
                 
                 <div className="flex justify-between items-center">
                   <div className="relative overflow-hidden inline-block">
                     <button 
-                      className="text-slate-500 hover:text-primary-600 transition-colors px-2.5 py-1.5 rounded-md hover:bg-primary-50 flex items-center gap-1.5 text-xs font-medium border border-transparent hover:border-primary-100"
+                      disabled={isUploadingCommentFiles}
+                      className="text-slate-500 hover:text-primary-600 transition-colors px-2.5 py-1.5 rounded-md hover:bg-primary-50 flex items-center gap-1.5 text-xs font-medium border border-transparent hover:border-primary-100 disabled:opacity-50"
                     >
                       <Paperclip className="w-4 h-4" />
-                      <span>إرفاق ملف</span>
+                      <span>{isUploadingCommentFiles ? 'جارٍ الرفع…' : 'إرفاق ملف'}</span>
                     </button>
                     <input 
                       type="file" 
-                      className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
+                      multiple
+                      disabled={isUploadingCommentFiles}
+                      className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
                       onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          const file = e.target.files[0];
-                          const ext = file.name.split('.').pop() || 'file';
-                          setNewCommentAttachments(prev => [...prev, {
-                            id: `att-${Date.now()}`,
-                            name: file.name,
-                            size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
-                            type: ext
-                          }]);
-                        }
+                        if (e.target.files?.length) void handleCommentFiles(e.target.files);
+                        e.target.value = '';
                       }}
                     />
                   </div>
                   <button 
                     onClick={handleAddComment}
-                    disabled={!newComment.trim()}
+                    disabled={(!newComment.trim() && newCommentFiles.length === 0) || isUploadingCommentFiles}
                     className="bg-primary-600 text-white text-xs font-bold px-4 py-2 rounded hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     إرسال التعليق
@@ -601,26 +617,7 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
                         </div>
                         {comment.text && <p className="text-xs text-slate-600 mb-2 leading-relaxed whitespace-pre-wrap">{comment.text}</p>}
                         
-                        {comment.attachments && comment.attachments.length > 0 && (
-                          <div className="flex flex-col gap-2 mt-2 pt-2 border-t border-slate-200/60">
-                            {comment.attachments.map(doc => (
-                              <div key={doc.id} onClick={() => setViewingFile({name: doc.name, type: doc.type})} className="flex items-center justify-between p-2 bg-white border border-slate-100 rounded-md group hover:border-slate-300 transition-colors cursor-pointer">
-                                <div className="flex items-center gap-2">
-                                  <div className="w-6 h-6 rounded bg-primary-50 flex items-center justify-center text-primary-600">
-                                    <FileText className="w-3 h-3" />
-                                  </div>
-                                  <div>
-                                    <div className="text-[10px] font-bold text-slate-700 group-hover:text-primary-600 transition-colors line-clamp-1">{doc.name}</div>
-                                    <div className="text-[8px] text-slate-400">{doc.size}</div>
-                                  </div>
-                                </div>
-                                <button onClick={() => setViewingFile({name: doc.name, type: doc.type})} className="text-slate-400 hover:text-primary-600 p-1 rounded hover:bg-primary-50 transition-colors" title="فتح الملف">
-                                  <Download className="w-3 h-3" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                        <CommentAttachments commentId={comment.id} />
                       </div>
                     </div>
                   </div>
@@ -720,37 +717,58 @@ export const TaskSlideOver: React.FC<TaskSlideOverProps> = ({ task, onClose, onU
       )}
 
     
-      {viewingFile && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl h-[80vh] flex flex-col overflow-hidden relative">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded bg-primary-50 flex items-center justify-center text-primary-600">
-                  <FileText className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-800" dir="ltr">{viewingFile.name}</h3>
-                  <p className="text-xs text-slate-500">معاينة الملف</p>
-                </div>
-              </div>
-              <button 
-                onClick={() => setViewingFile(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 bg-slate-100 flex items-center justify-center p-8">
-               <div className="bg-white p-12 rounded-lg shadow-sm border border-slate-200 flex flex-col items-center justify-center text-center max-w-sm w-full">
-                  <FileText className="w-16 h-16 text-slate-300 mb-4" />
-                  <p className="text-sm font-bold text-slate-700 mb-2">لا يمكن عرض محتوى الملف فعلياً في هذه النسخة التجريبية</p>
-                  <p className="text-xs text-slate-500" dir="ltr">{viewingFile.name}</p>
-               </div>
-            </div>
-          </div>
-        </div>
-      )}
 
     </>
+  );
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Files attached to one stored comment. Draft comments still carry a local id,
+ * so they show nothing until the provider reloads them with their server id.
+ */
+const CommentAttachments: React.FC<{ commentId: string }> = ({ commentId }) => {
+  const [files, setFiles] = useState<ApiAttachment[]>([]);
+
+  useEffect(() => {
+    if (!UUID_PATTERN.test(commentId)) {
+      setFiles([]);
+      return;
+    }
+    let active = true;
+    listAttachments('task_comment', commentId)
+      .then((items) => {
+        if (active) setFiles(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [commentId]);
+
+  if (files.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-2 mt-2 pt-2 border-t border-slate-200/60">
+      {files.map((file) => (
+        <button
+          key={file.attachmentId}
+          onClick={() => void downloadFile(file).catch(() => undefined)}
+          className="flex items-center justify-between p-2 bg-white border border-slate-100 rounded-md hover:border-slate-300 transition-colors text-right"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="w-6 h-6 rounded bg-primary-50 flex items-center justify-center text-primary-600 shrink-0">
+              <FileText className="w-3 h-3" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[10px] font-bold text-slate-700 truncate">{file.originalName}</span>
+              <span className="block text-[8px] text-slate-400">{formatBytes(file.sizeBytes)}</span>
+            </span>
+          </span>
+          <Download className="w-3 h-3 text-slate-400 shrink-0" />
+        </button>
+      ))}
+    </div>
   );
 };

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { X, Calendar, User, ShieldAlert, AlertTriangle, Link2, Activity, MessageSquare, History, Edit, Plus, FileText, Download } from 'lucide-react';
+import { X, Calendar, User, ShieldAlert, AlertTriangle, Link2, Activity, MessageSquare, History, Edit, Plus, FileText, Download, Paperclip } from 'lucide-react';
 import { Risk, RiskCategory, RiskStatus, RiskTreatmentStrategy } from '../types';
+import { useAuth } from '../context/AuthContext';
+import { AttachmentPanel } from './attachments/AttachmentPanel';
 
 interface RiskDetailModalProps {
   risk: Risk;
@@ -19,7 +21,8 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
   onClose,
   onPlanProgress,
 }) => {
-  const [activeTab, setActiveTab] = useState<'details' | 'treatment' | 'audit'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'treatment' | 'audit' | 'attachments'>('details');
+  const { hasPermission } = useAuth();
 
   const getCategoryLabel = (id: string) => riskCategories.find(c => c.id === id)?.label || id;
   const getStatusLabel = (id: string) => riskStatuses.find(s => s.id === id)?.label || id;
@@ -77,7 +80,8 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
           {[
             { id: 'details', label: 'تفاصيل الخطر', icon: <FileText className="w-4 h-4" /> },
             { id: 'treatment', label: 'خطط المعالجة', icon: <Activity className="w-4 h-4" /> },
-            { id: 'audit', label: 'السجل الزمني (Audit)', icon: <History className="w-4 h-4" /> }
+            { id: 'audit', label: 'السجل الزمني (Audit)', icon: <History className="w-4 h-4" /> },
+            { id: 'attachments', label: 'المرفقات', icon: <Paperclip className="w-4 h-4" /> }
           ].map(tab => (
             <button
               key={tab.id}
@@ -272,6 +276,16 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {activeTab === 'attachments' && (
+            <AttachmentPanel
+              entityType="risk"
+              entityId={risk.id}
+              canEdit={hasPermission('risks', 'edit')}
+              title="مرفقات الخطر"
+              hint="أدلة وتقارير مرتبطة بالخطر؛ تظهر لمن يملك صلاحية عرضه."
+            />
           )}
 
           {activeTab === 'audit' && (

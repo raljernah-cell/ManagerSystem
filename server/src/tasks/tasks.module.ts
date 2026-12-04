@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -67,13 +68,52 @@ export class TasksService extends CrudService {
     return super.create(ctx, { ...body, statusId: fallback.id });
   }
 
-  async addComment(ctx: RequestContext, taskId: string, body: string) {
+  async addComment(ctx: RequestContext, taskId: string, body: string, attachmentFileIds: string[] = []) {
     await this.getOne(ctx, taskId);
     const text = String(body ?? '').trim();
+    const fileIds = [...new Set(attachmentFileIds)].slice(0, 10);
+
+    // Only files this user may already open can be attached: an id alone must
+    // never publish someone else's upload to everyone who can see the task.
+    if (fileIds.length) {
+      const files = await this.prisma.fileObject.findMany({
+        where: { id: { in: fileIds } },
+        select: { id: true, uploadedByUserId: true },
+      });
+      if (files.length !== fileIds.length) {
+        throw new BadRequestException({
+          code: 'INVALID_ATTACHMENT',
+          message: 'أحد ملفات التعليق غير موجود',
+          field: 'attachmentFileIds',
+        });
+      }
+      const foreign = files.find(
+        (file) => !ctx.user.isSystemAdmin && file.uploadedByUserId !== ctx.user.id,
+      );
+      if (foreign) {
+        throw new ForbiddenException({
+          code: 'ATTACHMENT_FORBIDDEN',
+          message: 'لا تملك صلاحية إرفاق ملف رفعه مستخدم آخر',
+          field: 'attachmentFileIds',
+        });
+      }
+    }
+
     const comment = await this.prisma.taskComment.create({
       data: { taskId, authorUserId: ctx.user.id, body: text.slice(0, 5000) },
       include: { author: { select: { id: true, fullName: true } } },
     });
+
+    if (fileIds.length) {
+      await this.prisma.entityAttachment.createMany({
+        data: fileIds.map((fileId) => ({
+          entityType: 'task_comment',
+          entityId: comment.id,
+          fileId,
+        })),
+      });
+    }
+
     await this.audit.record(ctx, {
       module: 'tasks',
       action: 'UPDATE',
@@ -81,6 +121,7 @@ export class TasksService extends CrudService {
       entityId: comment.id,
       entityName: 'تعليق',
       description: 'إضافة تعليق على مهمة',
+      changes: { attachments: fileIds.length },
     });
     return comment;
   }
@@ -138,21 +179,54 @@ export class TasksController extends BaseCrudController {
       orderBy: { createdAt: 'asc' },
       include: { author: { select: { id: true, fullName: true } } },
     });
-    return { items, total: items.length };
+
+    // Comment files are generic attachments, not a relation of the comment row.
+    const links = await this.tasks['prisma'].entityAttachment.findMany({
+      where: { entityType: 'task_comment', entityId: { in: items.map((item) => item.id) } },
+      include: { file: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const attachmentsByComment = new Map<string, unknown[]>();
+    for (const link of links) {
+      const list = attachmentsByComment.get(link.entityId) ?? [];
+      list.push({
+        attachmentId: link.id,
+        id: link.file.id,
+        originalName: link.file.originalName,
+        mimeType: link.file.mimeType,
+        sizeBytes: Number(link.file.sizeBytes),
+        isConfidential: link.file.isConfidential,
+        createdAt: link.file.createdAt,
+        url: `/files/${link.file.id}`,
+      });
+      attachmentsByComment.set(link.entityId, list);
+    }
+
+    const withAttachments = items.map((item) => ({
+      ...item,
+      attachments: attachmentsByComment.get(item.id) ?? [],
+    }));
+    return { items: withAttachments, total: withAttachments.length };
   }
 
   @Post(':id/comments')
-  addComment(@Ctx() ctx: RequestContext, @Param('id') id: string, @Body() body: { body?: string }) {
-    // Attachments are not uploaded yet, so a comment without text would store
-    // nothing readable.
-    if (!body?.body?.trim()) {
+  addComment(
+    @Ctx() ctx: RequestContext,
+    @Param('id') id: string,
+    @Body() body: { body?: string; attachmentFileIds?: unknown },
+  ) {
+    const fileIds = Array.isArray(body?.attachmentFileIds)
+      ? body.attachmentFileIds.filter((value): value is string => typeof value === 'string' && UUID_PATTERN.test(value))
+      : [];
+    // A comment needs text or at least one stored file; otherwise it stores nothing.
+    if (!body?.body?.trim() && fileIds.length === 0) {
       throw new BadRequestException({
         code: 'EMPTY_COMMENT',
-        message: 'نص التعليق مطلوب: المرفقات لا تُرفع بعد، فلا يمكن حفظ تعليق بلا نص.',
+        message: 'اكتب نص التعليق أو أرفق ملفاً واحداً على الأقل.',
         field: 'body',
       });
     }
-    return this.tasks.addComment(ctx, id, body.body);
+    return this.tasks.addComment(ctx, id, String(body?.body ?? ''), fileIds);
   }
 
   @Post(':id/subtasks')

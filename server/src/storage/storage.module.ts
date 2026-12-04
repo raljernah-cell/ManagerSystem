@@ -48,6 +48,11 @@ interface EntityTarget {
   cfg: CrudConfig;
   /** Overrides the config's org columns when the scope columns differ (employees). */
   orgFields?: string[];
+  /**
+   * A child row (a task comment) inherits the scope of its parent record: the
+   * attachment carries the child id, but visibility follows the parent.
+   */
+  parent?: { model: string; field: string };
 }
 
 /**
@@ -58,6 +63,7 @@ interface EntityTarget {
  */
 const ENTITY_TARGETS: Record<string, EntityTarget> = {
   task: { cfg: TASK_CONFIG },
+  task_comment: { cfg: TASK_CONFIG, parent: { model: 'taskComment', field: 'taskId' } },
   correspondence: { cfg: CORRESPONDENCE_CONFIG },
   meeting: { cfg: MEETING_CONFIG },
   risk: { cfg: RISK_CONFIG },
@@ -306,13 +312,24 @@ export class StorageService {
 
   private async inScope(user: AuthUser, target: EntityTarget, entityId: string): Promise<boolean> {
     if (user.isSystemAdmin) return true;
+
+    let recordId = entityId;
+    if (target.parent) {
+      const parent = await (this.prisma as any)[target.parent.model].findUnique({
+        where: { id: entityId },
+        select: { [target.parent.field]: true },
+      });
+      if (!parent) return false;
+      recordId = parent[target.parent.field];
+    }
+
     const where = await this.scope.buildWhere(user, target.cfg.moduleId, {
       orgFields: target.orgFields ?? target.cfg.orgFields,
       assigneeField: target.cfg.assigneeField,
       creatorField: target.cfg.creatorField,
     });
     const row = await (this.prisma as any)[target.cfg.model].findFirst({
-      where: { id: entityId, ...(target.cfg.softDelete ? { deletedAt: null } : {}), ...where },
+      where: { id: recordId, ...(target.cfg.softDelete ? { deletedAt: null } : {}), ...where },
       select: { id: true },
     });
     return Boolean(row);

@@ -22,6 +22,9 @@ import {
 } from 'lucide-react';
 import { ArchiveItem } from '../../types';
 import { useArchive } from '../../context/ArchiveContext';
+import { useAuth } from '../../context/AuthContext';
+import { setArchivePdfFile } from '../../api/archive';
+import { AttachmentPanel } from '../attachments/AttachmentPanel';
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
 
@@ -32,6 +35,8 @@ export const ArchiveModule: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const { archiveItems, deleteArchiveItem } = useArchive();
+  const { hasPermission } = useAuth();
+  const canEditArchive = hasPermission('archive', 'edit');
   const documentPreviewRef = useRef<HTMLDivElement>(null);
 
   const showToast = (msg: string) => {
@@ -234,6 +239,28 @@ export const ArchiveModule: React.FC = () => {
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        {/* The stored PDF the archive row points at (`pdfFileId`). */}
+        <div className="no-print">
+          <AttachmentPanel
+            entityType="archive"
+            entityId={selectedItem.id}
+            canEdit={canEditArchive}
+            title="ملف PDF المؤرشف"
+            hint="ارفع نسخة PDF لتُربط بالسجل وتُنزّل بصلاحية عرض الأرشيف."
+            accept=".pdf,application/pdf"
+            onLinked={async (file) => {
+              await setArchivePdfFile(selectedItem.id, file.id);
+              setSelectedItem((prev) => (prev ? { ...prev, pdfFileId: file.id } : prev));
+            }}
+            onUnlinked={async (file) => {
+              if (file.id === selectedItem.pdfFileId) {
+                await setArchivePdfFile(selectedItem.id, null);
+                setSelectedItem((prev) => (prev ? { ...prev, pdfFileId: null } : prev));
+              }
+            }}
+          />
         </div>
 
         {/* Main Document Container for View & Print */}

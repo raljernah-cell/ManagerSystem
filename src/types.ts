@@ -47,6 +47,8 @@ export interface ArchiveItem {
   archivedAt: string;
   snapshot: any;
   pdfBase64?: string;
+  /** `FileObject` holding the archived PDF, when one was uploaded. */
+  pdfFileId?: string | null;
 }
 
 export interface EntityType {
@@ -126,6 +128,8 @@ export interface TaskComment {
   text: string;
   date: string;
   attachments?: Attachment[];
+  /** Uploaded files (`FileObject` ids) the server links to this comment. */
+  attachmentFileIds?: string[];
 }
 
 export interface TaskHistory {

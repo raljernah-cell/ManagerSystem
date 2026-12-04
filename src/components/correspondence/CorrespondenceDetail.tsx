@@ -21,6 +21,8 @@ import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { Correspondence, CorrespondencePriority, CorrespondenceConfidentiality } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
+import { useAuth } from '../../context/AuthContext';
+import { AttachmentPanel } from '../attachments/AttachmentPanel';
 
 interface CorrespondenceDetailProps {
   item: Correspondence;
@@ -40,6 +42,8 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
   confidentialities
 }) => {
   const { facilityName, countryName, logo } = useSettings();
+  const { hasPermission } = useAuth();
+  const canEdit = hasPermission('correspondence', 'edit');
   const [isExporting, setIsExporting] = useState(false);
   const letterRef = useRef<HTMLDivElement>(null);
   
@@ -133,6 +137,15 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-6 lg:p-12 custom-scrollbar bg-[#e2e8f0]/50 print:bg-white print:p-0">
+        <div className="no-print max-w-[210mm] mx-auto mb-4">
+          <AttachmentPanel
+            entityType="correspondence"
+            entityId={item.id}
+            canEdit={canEdit}
+            title="مرفقات المراسلة"
+            hint="الملفات المرفقة تظهر لكل من يملك صلاحية عرض هذه المراسلة."
+          />
+        </div>
         {/* Letter Preview Style - A4 Ratio */}
         <div ref={letterRef} className="print-container bg-[#fcfcf9] shadow-[0_20px_50px_rgba(0,0,0,0.1)] border border-[#e2e8f0] rounded-none w-full max-w-[210mm] min-h-[297mm] mx-auto p-[25mm] flex flex-col relative overflow-hidden print:p-[15mm] print:shadow-none print:border-none print:bg-white">
           

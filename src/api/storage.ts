@@ -17,7 +17,15 @@ export interface ApiAttachment extends ApiFile {
 }
 
 /** Record kinds the storage API accepts an attachment for. */
-export type FileEntityType = 'task' | 'correspondence' | 'meeting' | 'risk' | 'quality' | 'archive' | 'employee';
+export type FileEntityType =
+  | 'task'
+  | 'task_comment'
+  | 'correspondence'
+  | 'meeting'
+  | 'risk'
+  | 'quality'
+  | 'archive'
+  | 'employee';
 
 /** Uploads the bytes; the file becomes visible to its uploader immediately. */
 export function uploadFile(file: File, options: { confidential?: boolean } = {}): Promise<ApiFile> {

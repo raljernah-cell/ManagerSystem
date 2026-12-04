@@ -9,6 +9,7 @@ interface ApiArchiveRow {
   itemDate: string;
   archivedAt: string;
   snapshot: unknown;
+  pdfFileId?: string | null;
 }
 
 const toArchiveItem = (row: ApiArchiveRow): ArchiveItem => ({
@@ -18,6 +19,7 @@ const toArchiveItem = (row: ApiArchiveRow): ArchiveItem => ({
   date: row.itemDate?.slice(0, 10) ?? '',
   archivedAt: row.archivedAt,
   snapshot: row.snapshot,
+  pdfFileId: row.pdfFileId ?? null,
 });
 
 export async function loadArchiveItems(): Promise<ArchiveItem[]> {
@@ -27,4 +29,9 @@ export async function loadArchiveItems(): Promise<ArchiveItem[]> {
 
 export function deleteArchiveItem(id: string): Promise<unknown> {
   return api.delete(`/archive/${id}`);
+}
+
+/** Points the archived row at its stored PDF (or clears the link). */
+export function setArchivePdfFile(id: string, fileId: string | null): Promise<unknown> {
+  return api.patch(`/archive/${id}`, { pdfFileId: fileId });
 }

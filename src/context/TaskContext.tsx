@@ -261,8 +261,9 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // The panel prepends new comments, so replay them oldest-first.
     for (const comment of [...(after.comments ?? [])].reverse()) {
       const text = comment.text?.trim();
-      if (!text || knownComments.has(comment.id) || sentComments.current.has(comment.id)) continue;
-      await api.post(`/tasks/${serverId}/comments`, { body: text });
+      const attachmentFileIds = comment.attachmentFileIds ?? [];
+      if ((!text && attachmentFileIds.length === 0) || knownComments.has(comment.id) || sentComments.current.has(comment.id)) continue;
+      await api.post(`/tasks/${serverId}/comments`, { body: text ?? '', attachmentFileIds });
       sentComments.current.add(comment.id);
     }
   }, []);

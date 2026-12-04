@@ -13,7 +13,8 @@ import {
   Plus,
   Eye,
   Check,
-  X
+  X,
+  Paperclip
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Meeting, MeetingAttendee, MeetingAgendaItem, MeetingActionItem, MeetingRoom, MeetingStatus, Task } from '../../types';
@@ -25,6 +26,8 @@ import { MeetingAgenda } from './tabs/MeetingAgenda';
 import { MeetingAttendees } from './tabs/MeetingAttendees';
 import { MeetingActions } from './tabs/MeetingActions';
 import { FollowUpModal } from './tabs/FollowUpModal';
+import { useAuth } from '../../context/AuthContext';
+import { AttachmentPanel } from '../attachments/AttachmentPanel';
 
 interface MeetingDetailProps {
   meeting: Meeting;
@@ -70,7 +73,8 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({
     departmentName,
     logo
   } = useSettings();
-  const [activeTab, setActiveTab] = useState<'details' | 'agenda' | 'minutes' | 'actions' | 'attendees'>('details');
+  const { hasPermission } = useAuth();
+  const [activeTab, setActiveTab] = useState<'details' | 'agenda' | 'minutes' | 'actions' | 'attendees' | 'attachments'>('details');
   const [minutes, setMinutes] = useState(meeting.minutes || '');
   const [agenda, setAgenda] = useState<MeetingAgendaItem[]>(meeting.agenda || []);
   const [attendees, setAttendees] = useState<MeetingAttendee[]>(meeting.attendees || []);
@@ -445,6 +449,7 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({
               { id: 'minutes', label: 'محضر الاجتماع', icon: MessageSquare },
               { id: 'actions', label: 'التوصيات والقرارات', icon: Plus },
               { id: 'attendees', label: 'المشاركين والحضور', icon: Users },
+              { id: 'attachments', label: 'المرفقات', icon: Paperclip },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -478,6 +483,16 @@ export const MeetingDetail: React.FC<MeetingDetailProps> = ({
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.2 }}
               >
+                {activeTab === 'attachments' && (
+                  <AttachmentPanel
+                    entityType="meeting"
+                    entityId={meeting.id}
+                    canEdit={hasPermission('meetings', 'edit')}
+                    title="مرفقات الاجتماع"
+                    hint="محاضر، عروض، أو مستندات تُرفق بالاجتماع وتُنزّل بصلاحية عرضه."
+                  />
+                )}
+
                 {activeTab === 'minutes' && (
                   <div className="space-y-6">
                     <div className="flex flex-wrap items-center justify-between gap-4">
