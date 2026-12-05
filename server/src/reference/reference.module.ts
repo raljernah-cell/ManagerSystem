@@ -13,9 +13,14 @@ const FORM_DOMAINS = [
   'corr_confidentiality',
   'meeting_type',
   'meeting_status',
+  'meeting_action_status',
+  'meeting_priority',
   'risk_category',
   'risk_status',
   'risk_strategy',
+  'employee_status',
+  'employee_role',
+  'kpi_category',
 ];
 
 /**
@@ -87,7 +92,18 @@ export class ReferenceController {
 
     const items = await this.prisma.lookupItem.findMany({
       where: { domain: { in: allowed }, isActive: true },
-      select: { id: true, domain: true, code: true, label: true, color: true, sortOrder: true, metadata: true },
+      select: {
+        id: true,
+        domain: true,
+        code: true,
+        label: true,
+        description: true,
+        color: true,
+        icon: true,
+        level: true,
+        sortOrder: true,
+        metadata: true,
+      },
       orderBy: [{ domain: 'asc' }, { sortOrder: 'asc' }],
     });
     return { items, total: items.length, phases: TASK_STATUS_PHASE_OPTIONS };

@@ -152,9 +152,10 @@ model MeetingRoom {
   id       String  @id @default(uuid()) @db.Uuid
   legacyId String? @unique @db.VarChar(128)
   name     String  @db.VarChar(150)
-  capacity Int?
-  location String? @db.VarChar(200)
-  isActive Boolean @default(true)
+  capacity   Int?
+  location   String? @db.VarChar(200)
+  facilities Json?
+  isActive   Boolean @default(true)
 
   meetings Meeting[]
 }

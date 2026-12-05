@@ -131,7 +131,7 @@
 - **متبقٍ سابق أُغلق:** `useFirestoreCollection` و`sanitizeFirestore` حُذفا، و`UsersManagementTab` يقرأ الإدارات من `/reference/org-entities`.
 - **تسميات سجل التدقيق:** فلتر الموديول وعمود الجدول وتصدير CSV يستخدمون الآن معرّفات الـAPI (`auth`, `tasks`, `system_settings`, `setting_general`, `files`) مع تسميات عربية من `src/utils/auditModules.ts`؛ خيارات الفلتر تُشتق من الصفحة المحملة نفسها، فلا يبقى خيار لا يطابق أي صف.
 
-### 3.8 الإعدادات والقوائم المرجعية — **الأولوية 2**
+### 3.8 الإعدادات والقوائم المرجعية — **منجَز (2026-12-05)**
 
 - الخادم: `GET/PATCH /settings`، `/lookups`، `/meeting-rooms`.
 - **منجَز:** `SettingsContext` يقرأ `GET /settings` ويكتب `PATCH /settings` (`src/api/settings.ts`). حقول الهوية صارت أعمدة، وبقية القوائم (تواقيع، حالات، `schemas`، فئات، قوائم المراسلات/الاجتماعات/المخاطر) في عمود `preferences` (JSONB) أُضيف بترحيل `20261204120000_settings_preferences`. حفظ الواجهة متوقف على وجود جلسة (`hasAccessToken`)، وشاشة الدخول تأخذ الاسم والشعار من `/reference/branding` العام.
@@ -145,7 +145,7 @@
 - **رفض الأطوار والبيانات المجهولة:** الخادم يرفض أي طور غير معروف في `metadata.phase` لصفوف `task_status` (`POST/PATCH /lookups`) بـ`400 UNKNOWN_STATUS_PHASE` ورسالة عربية تسرد الأطوار المتاحة، ويرفض `metadata` غير الكائنية (نص، رقم، منطقي، مصفوفة) على صفوف `task_status` بـ`400 INVALID_STATUS_METADATA` قبل الوصول لقاعدة البيانات، فلا يمكن تخزين صف لا تستطيع كل القارئات تفسيره. `metadata: null` أو غيابه و`phase: null` كلها تعني «صف بلا طور» ولا تُرفض؛ المرفوض هو نوع غير كائن أو طور خارج القائمة.
 - **ضمان وقت الترجمة في كل بناء:** `server/tsconfig.seed.json` يفحص `prisma/seed.ts` بـ`noEmit`، و`npm run build` و`npm run typecheck` يشغّلانه بعد بناء `src`، و`npm run typecheck:seed` يشغّله وحده. لذلك إضافة طور غير موجود في `TASK_STATUS_PHASES` إلى الـseed تُفشل البناء برسالة `TS2322` بدل أن تُكتشف وقت التشغيل.
 - **سلوك الحذف:** `LookupsService.remove` يعيد `400 LOOKUP_IN_USE` برسالة عربية عند حذف عنصر مستخدم في سجلات، بدل خطأ مفتاح أجنبي 500، ويُعرض الخطأ في تبويب الإعدادات.
-- **متبقٍ في هذا القسم:** بقية قوائم الإعدادات (المراسلات، الاجتماعات، المخاطر، الموظفين) ما زالت في `SettingsContext`، وكذلك الشعار و`schemas`.
+- **بقية القوائم نُقلت (2026-12-05):** `20261205130000_lookup_lists_from_preferences` نسخ ألوان/أيقونات/أوصاف/ترتيب `preferences` إلى صفوف `lookup_items` المطابقة بالكود، وأضاف نطاق `meeting_priority` الغائب، ونقل القاعات مع `facilities` إلى `meeting_rooms` (عمود JSONB جديد) باستبدال قاعات البذرة الثلاث بها — بعد تحويل اجتماعاتها إلى القاعة في الموضع نفسه — فلم تبقَ قاعات مكرّرة (3 قاعات لا 6)، ثم حذف ستة عشر مفتاحاً من `preferences`. `20261205133000_entity_type_levels` أعاد مستويات `entity_type` (1–5) بدل الصفر. `SettingsContext` يقرأ القوائم الآن من `GET /reference/lookups` و`GET /meeting-rooms` (عبر `src/api/lookups.ts`)، ويكتب تعديلات تبويبات الإعدادات إلى `POST/PATCH/DELETE /lookups` و`/meeting-rooms`، ولم يبقَ في `preferences` إلا الأسماء والتصانيف والتواقيع (`roleCriteria` خريطة معايير لا قائمة خيارات). أُضيفت نطاقات `employee_status` و`employee_role` و`kpi_category` و`meeting_action_status` و`meeting_priority` إلى قائمة `/reference/lookups` المسموحة، ويُعاد فيها `icon`/`description`/`level`.
 
 ### 3.11 تخزين الملفات — **منجَز**
 

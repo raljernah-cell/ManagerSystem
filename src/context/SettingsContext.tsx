@@ -1,9 +1,17 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect, useRef } from 'react';
 import { EntityType, Signature, EmployeeStatus, CorrespondenceType, CorrespondencePriority, CorrespondenceStatus, CorrespondenceConfidentiality, MeetingRoom, MeetingType, MeetingStatus, MeetingActionStatus, MeetingPriorityStatus, RiskCategory, RiskStatus, RiskTreatmentStrategy, RegistrySchema } from '../types';
 
 import { api, hasAccessToken } from '../api/client';
 import { ServerSettings, loadServerSettings, saveServerSettings } from '../api/settings';
 import { deleteRegistrySchema, fetchRegistrySchemas, saveRegistrySchema } from '../api/quality';
+import {
+  ReferenceLists,
+  loadReferenceLists,
+  syncLookupDomain,
+  syncLookupLabels,
+  syncMeetingRooms,
+  toOptions,
+} from '../api/lookups';
 import { brandingLogoUrl } from '../api/storage';
 import { useAuth } from './AuthContext';
 import { initialSchemasDb } from '../db/quality';
@@ -244,14 +252,12 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     meetingSignatures, riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories
   };
 
-  // UI-only lists with no column of their own; they ride in `preferences`.
+  // Only text with no table of its own stays in `preferences`: the extra
+  // facility names and the printed-signature captions. Every option list is
+  // owned by `lookup_items` / `meeting_rooms` (synced by the effect below).
   const preferencesPayload = () => ({
     affiliatedEntityEn, departmentName, departmentNameEn, countryNameEn,
-    entityTypes, employeeSignatures, taskSignatures, employeeStatuses, employeeRoles,
-    roleCriteria, reportSignatures, correspondenceTypes, correspondencePriorities,
-    correspondenceStatuses, correspondenceConfidentialities, meetingRooms, meetingTypes,
-    meetingStatuses, meetingActionStatuses, meetingPriorityStatuses, meetingSignatures,
-    riskCategories, riskStatuses, riskTreatmentStrategies, kpiCategories,
+    employeeSignatures, taskSignatures, roleCriteria, reportSignatures, meetingSignatures,
   });
 
   // The logo bytes live in `FileObject`; only its id stays on the settings row.
@@ -297,27 +303,11 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
         if (data.primaryColor !== undefined) setPrimaryColor(data.primaryColor);
         if (data.secondaryColor !== undefined) setSecondaryColor(data.secondaryColor);
         if (data.language !== undefined) setLanguage(data.language);
-        if (data.entityTypes !== undefined) setEntityTypes(data.entityTypes);
         if (data.employeeSignatures !== undefined) setEmployeeSignatures(data.employeeSignatures);
         if (data.taskSignatures !== undefined) setTaskSignatures(data.taskSignatures);
-        if (data.employeeStatuses !== undefined) setEmployeeStatuses(data.employeeStatuses);
-        if (data.employeeRoles !== undefined) setEmployeeRoles(data.employeeRoles);
         if (data.roleCriteria !== undefined) setRoleCriteria(data.roleCriteria);
         if (data.reportSignatures !== undefined) setReportSignatures(data.reportSignatures);
-        if (data.correspondenceTypes !== undefined) setCorrespondenceTypes(data.correspondenceTypes);
-        if (data.correspondencePriorities !== undefined) setCorrespondencePriorities(data.correspondencePriorities);
-        if (data.correspondenceStatuses !== undefined) setCorrespondenceStatuses(data.correspondenceStatuses);
-        if (data.correspondenceConfidentialities !== undefined) setCorrespondenceConfidentialities(data.correspondenceConfidentialities);
-        if (data.meetingRooms !== undefined) setMeetingRooms(data.meetingRooms);
-        if (data.meetingTypes !== undefined) setMeetingTypes(data.meetingTypes);
-        if (data.meetingStatuses !== undefined) setMeetingStatuses(data.meetingStatuses);
-        if (data.meetingActionStatuses !== undefined) setMeetingActionStatuses(data.meetingActionStatuses);
-        if (data.meetingPriorityStatuses !== undefined) setMeetingPriorityStatuses(data.meetingPriorityStatuses);
         if (data.meetingSignatures !== undefined) setMeetingSignatures(data.meetingSignatures);
-        if (data.riskCategories !== undefined) setRiskCategories(data.riskCategories);
-        if (data.riskStatuses !== undefined) setRiskStatuses(data.riskStatuses);
-        if (data.riskTreatmentStrategies !== undefined) setRiskTreatmentStrategies(data.riskTreatmentStrategies);
-        if (data.kpiCategories !== undefined) setKpiCategories(data.kpiCategories);
       } catch (e) {
         // Signed out: the defaults from `/reference/branding` stay in place.
         console.error("Error loading settings", e);
@@ -346,6 +336,122 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
       active = false;
     };
   }, [isAuthenticated]);
+
+  // Option lists are read from `lookup_items` / `meeting_rooms`; the settings
+  // screens still edit them as plain arrays, so each change is mirrored into
+  // the matching domain instead of being written to `preferences` again.
+  const [listsHydrated, setListsHydrated] = useState(false);
+  const lookupSnapshot = useRef<Record<string, unknown>>({});
+  const syncReady = useRef(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      syncReady.current = false;
+      setListsHydrated(false);
+      return;
+    }
+    let active = true;
+    void loadReferenceLists()
+      .then((lists) => {
+        if (!active) return;
+        if (lists.employeeStatuses.length) setEmployeeStatuses(lists.employeeStatuses);
+        if (lists.employeeRoles.length) setEmployeeRoles(lists.employeeRoles);
+        if (lists.entityTypes.length) setEntityTypes(lists.entityTypes);
+        if (lists.kpiCategories.length) setKpiCategories(lists.kpiCategories);
+        if (lists.correspondenceTypes.length) setCorrespondenceTypes(lists.correspondenceTypes);
+        if (lists.correspondencePriorities.length) setCorrespondencePriorities(lists.correspondencePriorities);
+        if (lists.correspondenceStatuses.length) setCorrespondenceStatuses(lists.correspondenceStatuses);
+        if (lists.correspondenceConfidentialities.length) {
+          setCorrespondenceConfidentialities(lists.correspondenceConfidentialities);
+        }
+        if (lists.meetingRooms.length) setMeetingRooms(lists.meetingRooms);
+        if (lists.meetingTypes.length) setMeetingTypes(lists.meetingTypes);
+        if (lists.meetingStatuses.length) setMeetingStatuses(lists.meetingStatuses);
+        if (lists.meetingActionStatuses.length) setMeetingActionStatuses(lists.meetingActionStatuses);
+        if (lists.meetingPriorityStatuses.length) setMeetingPriorityStatuses(lists.meetingPriorityStatuses);
+        if (lists.riskCategories.length) setRiskCategories(lists.riskCategories);
+        if (lists.riskStatuses.length) setRiskStatuses(lists.riskStatuses);
+        if (lists.riskTreatmentStrategies.length) setRiskTreatmentStrategies(lists.riskTreatmentStrategies);
+        lookupSnapshot.current = { ...lists };
+        syncReady.current = true;
+        setListsHydrated(true);
+      })
+      .catch((error) => {
+        // The defaults keep the screens usable, but nothing is written back.
+        console.error('Error loading reference lists', error);
+        if (active) setListsHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  // Assessment criteria are keyed by role label and stayed in `preferences`
+  // (they are a map, not an option list). Any role they still mention must stay
+  // selectable, so it joins the role vocabulary instead of disappearing.
+  useEffect(() => {
+    if (!listsHydrated) return;
+    const criteriaRoles = Object.keys(roleCriteria ?? {});
+    if (!criteriaRoles.length) return;
+    setEmployeeRoles((current) => {
+      const merged = [...new Set([...current, ...criteriaRoles])];
+      return merged.length === current.length ? current : merged;
+    });
+  }, [listsHydrated, roleCriteria]);
+
+  useEffect(() => {
+    if (!listsHydrated || !syncReady.current) return;
+    const jobs: { key: keyof ReferenceLists; value: unknown; run: () => Promise<void> }[] = [
+      { key: 'employeeStatuses', value: employeeStatuses, run: () => syncLookupDomain('employee_status', toOptions(employeeStatuses)) },
+      { key: 'employeeRoles', value: employeeRoles, run: () => syncLookupLabels('employee_role', employeeRoles) },
+      { key: 'entityTypes', value: entityTypes, run: () => syncLookupDomain('entity_type', entityTypes.map((type) => ({ id: type.id, label: type.name, level: type.level }))) },
+      { key: 'kpiCategories', value: kpiCategories, run: () => syncLookupLabels('kpi_category', kpiCategories) },
+      { key: 'correspondenceTypes', value: correspondenceTypes, run: () => syncLookupDomain('corr_type', toOptions(correspondenceTypes)) },
+      { key: 'correspondencePriorities', value: correspondencePriorities, run: () => syncLookupDomain('corr_priority', toOptions(correspondencePriorities)) },
+      { key: 'correspondenceStatuses', value: correspondenceStatuses, run: () => syncLookupDomain('corr_status', toOptions(correspondenceStatuses)) },
+      { key: 'correspondenceConfidentialities', value: correspondenceConfidentialities, run: () => syncLookupDomain('corr_confidentiality', toOptions(correspondenceConfidentialities)) },
+      { key: 'meetingRooms', value: meetingRooms, run: () => syncMeetingRooms(meetingRooms.map((room) => ({ id: room.id, name: room.name, capacity: room.capacity, location: room.location, facilities: room.facilities ?? [] }))) },
+      { key: 'meetingTypes', value: meetingTypes, run: () => syncLookupDomain('meeting_type', toOptions(meetingTypes)) },
+      { key: 'meetingStatuses', value: meetingStatuses, run: () => syncLookupDomain('meeting_status', toOptions(meetingStatuses)) },
+      { key: 'meetingActionStatuses', value: meetingActionStatuses, run: () => syncLookupDomain('meeting_action_status', toOptions(meetingActionStatuses)) },
+      { key: 'meetingPriorityStatuses', value: meetingPriorityStatuses, run: () => syncLookupDomain('meeting_priority', toOptions(meetingPriorityStatuses)) },
+      { key: 'riskCategories', value: riskCategories, run: () => syncLookupDomain('risk_category', toOptions(riskCategories)) },
+      { key: 'riskStatuses', value: riskStatuses, run: () => syncLookupDomain('risk_status', toOptions(riskStatuses)) },
+      { key: 'riskTreatmentStrategies', value: riskTreatmentStrategies, run: () => syncLookupDomain('risk_strategy', toOptions(riskTreatmentStrategies)) },
+    ];
+
+    const pending = jobs.filter((job) => JSON.stringify(job.value) !== JSON.stringify(lookupSnapshot.current[job.key]));
+    if (!pending.length) return;
+
+    void (async () => {
+      for (const job of pending) {
+        try {
+          await job.run();
+          lookupSnapshot.current[job.key] = job.value;
+        } catch (error) {
+          console.error(`Could not save ${job.key} to the reference tables`, error);
+        }
+      }
+    })();
+  }, [
+    listsHydrated,
+    employeeStatuses,
+    employeeRoles,
+    entityTypes,
+    kpiCategories,
+    correspondenceTypes,
+    correspondencePriorities,
+    correspondenceStatuses,
+    correspondenceConfidentialities,
+    meetingRooms,
+    meetingTypes,
+    meetingStatuses,
+    meetingActionStatuses,
+    meetingPriorityStatuses,
+    riskCategories,
+    riskStatuses,
+    riskTreatmentStrategies,
+  ]);
 
   const saveSchema = async (schema: RegistrySchema) => {
     const saved = await saveRegistrySchema(schema);
@@ -437,7 +543,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
       kpiCategories, setKpiCategories,
       schemas, saveSchema, deleteSchema
     }}>
-      {isLoaded ? children : null}
+      {isLoaded && (!isAuthenticated || listsHydrated) ? children : null}
     </SettingsContext.Provider>
   );
 };

@@ -353,10 +353,11 @@ export const ROOM_CONFIG: CrudConfig = {
   model: 'meetingRoom',
   moduleId: 'setting_meetings',
   entityLabel: 'قاعة الاجتماعات',
-  writableFields: ['name', 'capacity', 'location', 'isActive'],
+  writableFields: ['name', 'capacity', 'location', 'facilities', 'isActive'],
   searchFields: ['name', 'location'],
   sortFields: ['name'],
   intFields: ['capacity'],
   booleanFields: ['isActive'],
+  jsonFields: ['facilities'],
   defaultOrderBy: { name: 'asc' },
 };
