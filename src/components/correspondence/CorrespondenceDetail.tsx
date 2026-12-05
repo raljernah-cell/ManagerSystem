@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { 
   X, 
   Printer, 
@@ -23,6 +23,10 @@ import { Correspondence, CorrespondencePriority, CorrespondenceConfidentiality }
 import { useSettings } from '../../context/SettingsContext';
 import { useAuth } from '../../context/AuthContext';
 import { AttachmentPanel } from '../attachments/AttachmentPanel';
+import { SignatureModal } from './SignatureModal';
+import { approveCorrespondence } from '../../api/correspondence';
+import { useOrgEntities } from '../../api/reference';
+import { fileObjectUrl, uploadFile } from '../../api/storage';
 
 interface CorrespondenceDetailProps {
   item: Correspondence;
@@ -31,6 +35,8 @@ interface CorrespondenceDetailProps {
   onDelete: (id: string) => void;
   priorities: CorrespondencePriority[];
   confidentialities: CorrespondenceConfidentiality[];
+  /** The saved row after an approval, so the module keeps what the server has. */
+  onApproved?: (item: Correspondence) => void;
 }
 
 export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({ 
@@ -39,13 +45,63 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
   onArchive, 
   onDelete,
   priorities,
-  confidentialities
+  confidentialities,
+  onApproved,
 }) => {
   const { facilityName, countryName, logo } = useSettings();
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('correspondence', 'edit');
+  const { departments } = useOrgEntities();
   const [isExporting, setIsExporting] = useState(false);
+  const [isSignOpen, setIsSignOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [signError, setSignError] = useState<string | null>(null);
+  const [signatureUrl, setSignatureUrl] = useState<string | undefined>(item.signatureImage);
   const letterRef = useRef<HTMLDivElement>(null);
+
+  // Files are behind the bearer token, so the signature image is read once and
+  // shown from a blob URL — after a full reload too.
+  useEffect(() => {
+    if (!item.signatureFileId) {
+      setSignatureUrl(undefined);
+      return;
+    }
+    let active = true;
+    fileObjectUrl(item.signatureFileId)
+      .then((url) => {
+        if (active) setSignatureUrl(url);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [item.signatureFileId]);
+
+  const handleApprove = async (data: {
+    signature: string;
+    directive?: string;
+    distributionOrgIds?: string[];
+  }) => {
+    setIsSaving(true);
+    setSignError(null);
+    try {
+      const blob = await (await fetch(data.signature)).blob();
+      const signatureFile = new File([blob], `signature-${item.id}.png`, { type: 'image/png' });
+      const uploaded = await uploadFile(signatureFile);
+      const updated = await approveCorrespondence(item.id, {
+        signatureFileId: uploaded.id,
+        directiveText: data.directive,
+        distributionOrgIds: data.distributionOrgIds,
+      });
+      setSignatureUrl(await fileObjectUrl(uploaded.id).catch(() => undefined));
+      setIsSignOpen(false);
+      onApproved?.(updated);
+    } catch (error) {
+      setSignError(error instanceof Error ? error.message : 'تعذر حفظ التوقيع والاعتماد');
+    } finally {
+      setIsSaving(false);
+    }
+  };
   
   const priority = priorities.find(p => p.id === item.priorityId);
   const confidentiality = confidentialities.find(c => c.id === item.confidentialityId);
@@ -114,6 +170,17 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
           <button onClick={() => onDelete(item.id)} className="p-2 text-[#64748b] hover:text-[#dc2626] hover:bg-[#fef2f2] rounded-lg transition-colors" title="حذف">
             <Trash2 className="w-5 h-5" />
           </button>
+          {canEdit && (
+            <button
+              onClick={() => setIsSignOpen(true)}
+              disabled={isSaving}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-black text-[#0f172a] bg-white border border-[#cbd5e1] rounded-lg hover:bg-[#f8fafc] transition-colors disabled:opacity-50"
+              title="التوقيع والاعتماد والتوزيع"
+            >
+              <PenTool className="w-4 h-4" />
+              {isSaving ? 'جارٍ الحفظ…' : 'التوقيع والاعتماد'}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -273,9 +340,9 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
                 <div className="absolute inset-0 flex items-center justify-center opacity-[0.02] font-mono text-[7px] rotate-[-15deg] select-none">
                   {Array(20).fill(`VERIFIED_DOC_${item.id}`).join(' ')}
                 </div>
-                {item.signatureImage ? (
+                {signatureUrl ? (
                   <div className="relative h-full flex flex-col items-center">
-                    <img src={item.signatureImage} alt="signature" className="h-full w-auto object-contain relative z-10 mix-blend-multiply py-2" />
+                    <img src={signatureUrl} alt="signature" className="h-full w-auto object-contain relative z-10 mix-blend-multiply py-2" />
                     <div className="absolute -bottom-1 -right-1 bg-[#10b981] text-white p-1 rounded-full shadow-lg no-print">
                       <ShieldCheck className="w-3 h-3" />
                     </div>
@@ -415,7 +482,20 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
           </div>
         </div>
       </div>
-      
+
+      {signError && (
+        <div className="no-print mx-auto mb-4 max-w-[210mm] rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700">
+          {signError}
+        </div>
+      )}
+
+      {isSignOpen && (
+        <SignatureModal
+          organizations={departments.map((org) => ({ id: org.id, name: org.name }))}
+          onClose={() => setIsSignOpen(false)}
+          onSave={handleApprove}
+        />
+      )}
     </div>
   );
 };

@@ -240,6 +240,8 @@ export interface Correspondence {
   referenceNumber?: string;
   qrCode?: string;
   signatureImage?: string;
+  /** `correspondence.signatureFileId`: the uploaded signature image. */
+  signatureFileId?: string;
   distributionList?: string[];
   directives?: {
     user: string;

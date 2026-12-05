@@ -145,6 +145,21 @@ export async function updateRisk(id: string, payload: Partial<RiskPayload>): Pro
   return toRisk(row);
 }
 
+export interface NewRiskPlan {
+  strategyId: string;
+  description: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  resources?: string | null;
+  completionPercentage?: number;
+}
+
+/** Creates a treatment plan from the risk detail window and returns its row. */
+export async function createRiskPlan(riskId: string, payload: NewRiskPlan): Promise<RiskTreatmentPlan> {
+  const row = await api.post<Parameters<typeof toPlan>[0]>(`/risks/${riskId}/plans`, payload);
+  return toPlan(row);
+}
+
 export async function updateRiskPlan(
   riskId: string,
   planId: string,

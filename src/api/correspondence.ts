@@ -2,9 +2,9 @@
  * Correspondence against `/correspondence` (PostgreSQL).
  *
  * Reads map the joined row (status/type/priority plus sender and receiver
- * names) into the `Correspondence` the screens already render. Signature
- * images, directives and distribution lists have no server column yet, so the
- * screens keep those in the session only.
+ * names) into the `Correspondence` the screens already render. The signature
+ * file, the official distribution list and the directives are stored on the
+ * record and read back with it.
  */
 import { useEffect, useState } from 'react';
 import { api, Paged } from './client';
@@ -48,6 +48,15 @@ export interface ApiCorrespondenceRow {
   referenceNumber?: string | null;
   tags?: string[] | null;
   isStarred?: boolean | null;
+  signatureFileId?: string | null;
+  signatureFile?: { id: string; mimeType?: string } | null;
+  distributions?: { orgEntity?: { id: string; name: string } | null }[] | null;
+  directives?: {
+    id: string;
+    directiveText: string;
+    createdAt: string;
+    author?: { fullName: string } | null;
+  }[] | null;
 }
 
 function dateOnly(value?: string | null): string {
@@ -77,6 +86,15 @@ export function toCorrespondence(row: ApiCorrespondenceRow): Correspondence {
     referenceNumber: row.referenceNumber ?? undefined,
     tags: row.tags ?? undefined,
     isStarred: row.isStarred ?? false,
+    signatureFileId: row.signatureFileId ?? undefined,
+    distributionList: (row.distributions ?? [])
+      .map((distribution) => distribution.orgEntity?.name ?? '')
+      .filter(Boolean),
+    directives: (row.directives ?? []).map((directive) => ({
+      user: directive.author?.fullName ?? '',
+      text: directive.directiveText,
+      date: dateOnly(directive.createdAt),
+    })),
   };
 }
 
@@ -105,6 +123,21 @@ export interface NewCorrespondence {
 
 export async function createCorrespondence(payload: NewCorrespondence): Promise<Correspondence> {
   const row = await api.post<ApiCorrespondenceRow>('/correspondence', payload);
+  return toCorrespondence(row);
+}
+
+export interface CorrespondenceApproval {
+  signatureFileId?: string;
+  directiveText?: string;
+  distributionOrgIds?: string[];
+}
+
+/** Saves the signature file, the directive and the distribution list together. */
+export async function approveCorrespondence(
+  id: string,
+  payload: CorrespondenceApproval,
+): Promise<Correspondence> {
+  const row = await api.patch<ApiCorrespondenceRow>(`/correspondence/${id}/approval`, payload);
   return toCorrespondence(row);
 }
 

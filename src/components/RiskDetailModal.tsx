@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Calendar, User, ShieldAlert, AlertTriangle, Link2, Activity, MessageSquare, History, Edit, Plus, FileText, Download, Paperclip } from 'lucide-react';
 import { Risk, RiskCategory, RiskStatus, RiskTreatmentStrategy } from '../types';
+import type { NewRiskPlan } from '../api/risks';
 import { useAuth } from '../context/AuthContext';
 import { AttachmentPanel } from './attachments/AttachmentPanel';
 
@@ -11,6 +12,7 @@ interface RiskDetailModalProps {
   strategies: RiskTreatmentStrategy[];
   onClose: () => void;
   onPlanProgress: (riskId: string, planId: string, percentage: number) => void;
+  onPlanCreate: (riskId: string, plan: NewRiskPlan) => Promise<void>;
 }
 
 export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
@@ -20,9 +22,49 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
   strategies: riskTreatmentStrategies,
   onClose,
   onPlanProgress,
+  onPlanCreate,
 }) => {
   const [activeTab, setActiveTab] = useState<'details' | 'treatment' | 'audit' | 'attachments'>('details');
+  const [isPlanFormOpen, setIsPlanFormOpen] = useState(false);
+  const [isSavingPlan, setIsSavingPlan] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planForm, setPlanForm] = useState({
+    strategyId: '',
+    description: '',
+    startDate: '',
+    endDate: '',
+    resources: '',
+    completionPercentage: '0',
+  });
   const { hasPermission } = useAuth();
+  const canEdit = hasPermission('risks', 'edit');
+
+  const submitPlan = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPlanError(null);
+    const strategyId = planForm.strategyId || risk.treatmentStrategyId || riskTreatmentStrategies[0]?.id || '';
+    if (!strategyId || !planForm.description.trim()) {
+      setPlanError('استراتيجية المعالجة ووصف الخطة مطلوبان.');
+      return;
+    }
+    setIsSavingPlan(true);
+    try {
+      await onPlanCreate(risk.id, {
+        strategyId,
+        description: planForm.description.trim(),
+        startDate: planForm.startDate || null,
+        endDate: planForm.endDate || null,
+        resources: planForm.resources.trim() || null,
+        completionPercentage: Number(planForm.completionPercentage) || 0,
+      });
+      setPlanForm({ strategyId: '', description: '', startDate: '', endDate: '', resources: '', completionPercentage: '0' });
+      setIsPlanFormOpen(false);
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : 'تعذر حفظ خطة المعالجة.');
+    } finally {
+      setIsSavingPlan(false);
+    }
+  };
 
   const getCategoryLabel = (id: string) => riskCategories.find(c => c.id === id)?.label || id;
   const getStatusLabel = (id: string) => riskStatuses.find(s => s.id === id)?.label || id;
@@ -223,10 +265,109 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
             <div className="space-y-6 animate-in fade-in duration-300">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-black text-slate-800">خطط وإجراءات المعالجة</h3>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setIsPlanFormOpen((open) => !open)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-black text-white bg-primary-600 rounded-xl hover:bg-primary-700 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    خطة معالجة جديدة
+                  </button>
+                )}
               </div>
-              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900">
-                تُقرأ الخطط من الخادم وتُحفظ نسبة إنجازها فوراً. إضافة خطة جديدة من هذه النافذة غير متاحة بعد.
-              </div>
+
+              {planError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700">
+                  {planError}
+                </div>
+              )}
+
+              {isPlanFormOpen && canEdit && (
+                <form onSubmit={submitPlan} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <label className="block text-[11px] font-black text-slate-500">
+                      استراتيجية المعالجة
+                      <select
+                        required
+                        value={planForm.strategyId || risk.treatmentStrategyId || riskTreatmentStrategies[0]?.id || ''}
+                        onChange={(e) => setPlanForm({ ...planForm, strategyId: e.target.value })}
+                        className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700"
+                      >
+                        {riskTreatmentStrategies.map((strategy) => (
+                          <option key={strategy.id} value={strategy.id}>{strategy.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block text-[11px] font-black text-slate-500">
+                      نسبة الإنجاز
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={planForm.completionPercentage}
+                        onChange={(e) => setPlanForm({ ...planForm, completionPercentage: e.target.value })}
+                        className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700"
+                      />
+                    </label>
+                    <label className="block text-[11px] font-black text-slate-500 md:col-span-2">
+                      وصف الخطة
+                      <textarea
+                        required
+                        rows={3}
+                        value={planForm.description}
+                        onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })}
+                        placeholder="الإجراءات المطلوبة لمعالجة الخطر..."
+                        className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-700 resize-none"
+                      />
+                    </label>
+                    <label className="block text-[11px] font-black text-slate-500">
+                      تاريخ البدء
+                      <input
+                        type="date"
+                        value={planForm.startDate}
+                        onChange={(e) => setPlanForm({ ...planForm, startDate: e.target.value })}
+                        className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700"
+                      />
+                    </label>
+                    <label className="block text-[11px] font-black text-slate-500">
+                      تاريخ الانتهاء
+                      <input
+                        type="date"
+                        value={planForm.endDate}
+                        onChange={(e) => setPlanForm({ ...planForm, endDate: e.target.value })}
+                        className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700"
+                      />
+                    </label>
+                    <label className="block text-[11px] font-black text-slate-500 md:col-span-2">
+                      الموارد المطلوبة
+                      <input
+                        type="text"
+                        value={planForm.resources}
+                        onChange={(e) => setPlanForm({ ...planForm, resources: e.target.value })}
+                        placeholder="ميزانية، فريق، أجهزة..."
+                        className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-700"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsPlanFormOpen(false)}
+                      className="px-4 py-2 text-xs font-black text-slate-500 border border-slate-200 rounded-xl hover:bg-slate-50"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingPlan}
+                      className="px-4 py-2 text-xs font-black text-white bg-primary-600 rounded-xl hover:bg-primary-700 disabled:opacity-50"
+                    >
+                      {isSavingPlan ? 'جارٍ الحفظ…' : 'حفظ الخطة'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {(!risk.treatmentPlans || risk.treatmentPlans.length === 0) ? (
                 <div className="text-center py-12 bg-white rounded-2xl border border-slate-200 border-dashed">

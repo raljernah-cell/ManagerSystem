@@ -3,37 +3,28 @@ import { X, Trash2, Check, PenTool, MessageSquare, Share2 } from 'lucide-react';
 import SignatureCanvas from 'react-signature-canvas';
 
 interface SignatureModalProps {
+  /** Distribution targets: real organisational units from the server. */
+  organizations: { id: string; name: string }[];
   onClose: () => void;
-  onSave: (data: { signature: string; directive?: string; referrals?: string[] }) => void;
+  onSave: (data: { signature: string; directive?: string; distributionOrgIds?: string[] }) => void;
 }
 
-export const SignatureModal: React.FC<SignatureModalProps> = ({ onClose, onSave }) => {
+export const SignatureModal: React.FC<SignatureModalProps> = ({ organizations, onClose, onSave }) => {
   const sigCanvas = useRef<SignatureCanvas>(null);
   const [isEmpty, setIsEmpty] = useState(true);
   const [directive, setDirective] = useState('');
-  const [referrals, setReferrals] = useState<string[]>([]);
-  const [newReferral, setNewReferral] = useState('');
-
-  const availableDepartments = [
-    'الموارد البشرية',
-    'الشؤون المالية',
-    'تقنية المعلومات',
-    'العلاقات العامة',
-    'الشؤون القانونية',
-    'إدارة المشاريع',
-    'الأرشفة المركزية'
-  ];
+  const [selectedOrgs, setSelectedOrgs] = useState<string[]>([]);
 
   const clear = () => {
     sigCanvas.current?.clear();
     setIsEmpty(true);
   };
 
-  const toggleReferral = (dept: string) => {
-    if (referrals.includes(dept)) {
-      setReferrals(referrals.filter(r => r !== dept));
+  const toggleOrg = (orgId: string) => {
+    if (selectedOrgs.includes(orgId)) {
+      setSelectedOrgs(selectedOrgs.filter(id => id !== orgId));
     } else {
-      setReferrals([...referrals, dept]);
+      setSelectedOrgs([...selectedOrgs, orgId]);
     }
   };
 
@@ -44,7 +35,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({ onClose, onSave 
       onSave({
         signature: dataUrl,
         directive: directive.trim() || undefined,
-        referrals: referrals.length > 0 ? referrals : undefined
+        distributionOrgIds: selectedOrgs.length > 0 ? selectedOrgs : undefined
       });
     }
   };
@@ -115,20 +106,25 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({ onClose, onSave 
                 <Share2 className="w-3.5 h-3.5 text-primary-600" />
                 الإحالة إلى الإدارات المعنية
               </label>
-              <div className="flex flex-wrap gap-2">
-                {availableDepartments.map(dept => (
-                  <button
-                    key={dept}
-                    onClick={() => toggleReferral(dept)}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black transition-all border ${
-                      referrals.includes(dept)
-                        ? 'bg-primary-600 border-primary-600 text-white'
-                        : 'bg-white border-slate-200 text-slate-600 hover:border-primary-400'
-                    }`}
-                  >
-                    {dept}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto custom-scrollbar">
+                {organizations.length === 0 ? (
+                  <p className="text-[10px] font-bold text-slate-400">لا توجد جهات محمّلة من الخادم بعد.</p>
+                ) : (
+                  organizations.map(org => (
+                    <button
+                      key={org.id}
+                      type="button"
+                      onClick={() => toggleOrg(org.id)}
+                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black transition-all border ${
+                        selectedOrgs.includes(org.id)
+                          ? 'bg-primary-600 border-primary-600 text-white'
+                          : 'bg-white border-slate-200 text-slate-600 hover:border-primary-400'
+                      }`}
+                    >
+                      {org.name}
+                    </button>
+                  ))
+                )}
               </div>
             </div>
           </div>

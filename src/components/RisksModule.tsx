@@ -7,7 +7,8 @@ import { RiskDetailModal } from './RiskDetailModal';
 import { RiskPrintView } from './RiskPrintView';
 import * as XLSX from 'xlsx';
 import { ApiError } from '../api/client';
-import { createRisk, loadRisks, updateRiskPlan, useRiskLookups } from '../api/risks';
+import { createRisk, createRiskPlan, loadRisks, updateRiskPlan, useRiskLookups } from '../api/risks';
+import type { NewRiskPlan } from '../api/risks';
 
 const levelColors = {
   low: 'bg-emerald-50 text-emerald-600 border-emerald-200',
@@ -114,6 +115,16 @@ export const RisksModule: React.FC = () => {
     } catch (planError) {
       setError(planError instanceof ApiError ? planError.message : 'تعذر حفظ نسبة إنجاز الخطة.');
     }
+  };
+
+  const handlePlanCreate = async (riskId: string, plan: NewRiskPlan) => {
+    const created = await createRiskPlan(riskId, plan);
+    const apply = (risk: Risk): Risk => ({
+      ...risk,
+      treatmentPlans: [...(risk.treatmentPlans ?? []), created],
+    });
+    setRisks(prev => prev.map(r => (r.id === riskId ? apply(r) : r)));
+    setSelectedRisk(prev => (prev && prev.id === riskId ? apply(prev) : prev));
   };
 
   const handleExportPDF = () => {
@@ -568,6 +579,7 @@ export const RisksModule: React.FC = () => {
           strategies={riskTreatmentStrategies}
           onClose={() => setSelectedRisk(null)}
           onPlanProgress={handlePlanProgress}
+          onPlanCreate={handlePlanCreate}
         />
       )}
       </div>

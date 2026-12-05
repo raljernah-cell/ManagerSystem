@@ -158,6 +158,12 @@ export const CorrespondenceModule: React.FC = () => {
     }
   };
 
+  /** The approval response is the saved row; reload the list around it. */
+  const handleApproved = async (updated: Correspondence) => {
+    setSelectedItem(updated);
+    await reload();
+  };
+
   const handleFolderChange = (folderId: string) => {
     setActiveFolder(folderId);
     setIsDashboardView(folderId === 'dashboard');
@@ -215,6 +221,7 @@ export const CorrespondenceModule: React.FC = () => {
           onDelete={handleDelete}
           priorities={lookups.priorities}
           confidentialities={lookups.confidentialities}
+          onApproved={handleApproved}
         />
       )}
 

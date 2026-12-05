@@ -131,6 +131,12 @@ export const CORRESPONDENCE_CONFIG: CrudConfig = {
     senderOrg: { select: { id: true, name: true } },
     receiver: { select: { id: true, fullName: true } },
     receiverOrg: { select: { id: true, name: true } },
+    signatureFile: { select: { id: true, mimeType: true } },
+    distributions: { include: { orgEntity: { select: { id: true, name: true } } } },
+    directives: {
+      orderBy: { createdAt: 'asc' },
+      include: { author: { select: { fullName: true } } },
+    },
   },
   defaultOrderBy: { correspondenceDate: 'desc' },
   softDelete: true,

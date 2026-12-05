@@ -95,6 +95,7 @@ export class RisksService extends CrudService {
         completionPercentage: Number.isFinite(completion) ? Math.min(100, Math.max(0, completion)) : 0,
         status: (body.status as any) ?? 'pending',
       },
+      include: { owner: { select: { id: true, fullName: true } }, strategy: true },
     });
     await this.audit.record(ctx, {
       module: 'risks',
