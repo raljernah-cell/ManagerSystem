@@ -75,21 +75,29 @@ export class CorrespondenceService extends CrudService {
   async approve(ctx: RequestContext, id: string, body: Record<string, unknown>) {
     await this.findVisible(ctx, id);
 
-    const data: Record<string, unknown> = {};
+    // One nested write replaces the transaction: the column, the distribution
+    // rows and the directive are saved by the same statement, or not at all.
+    const data: Prisma.CorrespondenceUpdateInput = {};
+    const signatureFileId = 'signatureFileId' in body && body.signatureFileId ? String(body.signatureFileId) : null;
     if ('signatureFileId' in body) {
-      const fileId = body.signatureFileId ? String(body.signatureFileId) : null;
-      if (fileId) {
-        const file = await this.prisma.fileObject.findUnique({ where: { id: fileId }, select: { id: true } });
+      if (signatureFileId) {
+        const file = await this.prisma.fileObject.findUnique({
+          where: { id: signatureFileId },
+          select: { id: true },
+        });
         if (!file) {
           throw new BadRequestException({ code: 'FILE_NOT_FOUND', message: 'ملف التوقيع غير موجود' });
         }
       }
-      data.signatureFileId = fileId;
+      data.signatureFile = signatureFileId ? { connect: { id: signatureFileId } } : { disconnect: true };
     }
 
     const directiveText = String(body.directiveText ?? '').trim();
     if (directiveText.length > 2000) {
       throw new BadRequestException({ code: 'DIRECTIVE_TOO_LONG', message: 'نص التوجيه أطول من الحد المسموح' });
+    }
+    if (directiveText) {
+      data.directives = { create: { authorUserId: ctx.user.id, directiveText } };
     }
 
     let distributionOrgIds: string[] | null = null;
@@ -104,40 +112,24 @@ export class CorrespondenceService extends CrudService {
           });
         }
       }
+      data.distributions = { deleteMany: {}, create: distributionOrgIds.map((orgEntityId) => ({ orgEntityId })) };
     }
 
-    if (!Object.keys(data).length && !directiveText && !distributionOrgIds) {
+    if (!Object.keys(data).length) {
       throw new BadRequestException({ code: 'EMPTY_PAYLOAD', message: 'لا يوجد ما يُحفظ في الاعتماد' });
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      if (Object.keys(data).length) {
-        await tx.correspondence.update({ where: { id }, data });
-      }
-      if (distributionOrgIds) {
-        await tx.correspondenceDistribution.deleteMany({ where: { correspondenceId: id } });
-        if (distributionOrgIds.length) {
-          await tx.correspondenceDistribution.createMany({
-            data: distributionOrgIds.map((orgEntityId) => ({ correspondenceId: id, orgEntityId })),
-          });
-        }
-      }
-      if (directiveText) {
-        await tx.correspondenceDirective.create({
-          data: { correspondenceId: id, authorUserId: ctx.user.id, directiveText },
-        });
-      }
-    });
+    await this.prisma.correspondence.update({ where: { id }, data });
 
     await this.audit.record(ctx, {
       module: 'correspondence',
       action: 'APPROVE',
       entityType: 'مراسلة',
       entityId: id,
-      entityName: directiveText.slice(0, 200) || 'اعتماد المراسلة',
+      entityName: 'اعتماد مراسلة',
       description: 'توقيع واعتماد وإحالة مراسلة',
       changes: {
-        signed: Boolean(data.signatureFileId),
+        signed: Boolean(signatureFileId),
         directive: Boolean(directiveText),
         distributionCount: distributionOrgIds?.length ?? null,
       },

@@ -82,7 +82,14 @@ export class RisksService extends CrudService {
         message: 'استراتيجية المعالجة ووصف الخطة مطلوبان',
       });
     }
-    const completion = Number(body.completionPercentage ?? 0);
+    const requested = Number(body.completionPercentage ?? 0);
+    const completionPercentage = Number.isFinite(requested)
+      ? Math.min(100, Math.max(0, Math.trunc(requested)))
+      : 0;
+    // The status follows the percentage the plan starts at: a plan saved at 40%
+    // is in progress, not `pending` until someone drags its slider.
+    const status =
+      completionPercentage >= 100 ? 'completed' : completionPercentage > 0 ? 'in_progress' : 'pending';
     const plan = await this.prisma.riskTreatmentPlan.create({
       data: {
         riskId,
@@ -92,8 +99,8 @@ export class RisksService extends CrudService {
         startDate: body.startDate ? new Date(String(body.startDate)) : null,
         endDate: body.endDate ? new Date(String(body.endDate)) : null,
         resources: body.resources ? String(body.resources) : null,
-        completionPercentage: Number.isFinite(completion) ? Math.min(100, Math.max(0, completion)) : 0,
-        status: (body.status as any) ?? 'pending',
+        completionPercentage,
+        status,
       },
       include: { owner: { select: { id: true, fullName: true } }, strategy: true },
     });

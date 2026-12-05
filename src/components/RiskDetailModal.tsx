@@ -1,9 +1,18 @@
 import React, { useState } from 'react';
-import { X, Calendar, User, ShieldAlert, AlertTriangle, Link2, Activity, MessageSquare, History, Edit, Plus, FileText, Download, Paperclip } from 'lucide-react';
+import { X, Calendar, User, ShieldAlert, AlertTriangle, Link2, Activity, History, Edit, Plus, FileText, Paperclip } from 'lucide-react';
 import { Risk, RiskCategory, RiskStatus, RiskTreatmentStrategy } from '../types';
 import type { NewRiskPlan } from '../api/risks';
 import { useAuth } from '../context/AuthContext';
 import { AttachmentPanel } from './attachments/AttachmentPanel';
+
+const EMPTY_PLAN_FORM = {
+  strategyId: '',
+  description: '',
+  startDate: '',
+  endDate: '',
+  resources: '',
+  completionPercentage: '0',
+};
 
 interface RiskDetailModalProps {
   risk: Risk;
@@ -28,21 +37,15 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
   const [isPlanFormOpen, setIsPlanFormOpen] = useState(false);
   const [isSavingPlan, setIsSavingPlan] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
-  const [planForm, setPlanForm] = useState({
-    strategyId: '',
-    description: '',
-    startDate: '',
-    endDate: '',
-    resources: '',
-    completionPercentage: '0',
-  });
+  const [planForm, setPlanForm] = useState({ ...EMPTY_PLAN_FORM });
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('risks', 'edit');
+  const defaultStrategyId = risk.treatmentStrategyId || riskTreatmentStrategies[0]?.id || '';
 
   const submitPlan = async (event: React.FormEvent) => {
     event.preventDefault();
     setPlanError(null);
-    const strategyId = planForm.strategyId || risk.treatmentStrategyId || riskTreatmentStrategies[0]?.id || '';
+    const strategyId = planForm.strategyId || defaultStrategyId;
     if (!strategyId || !planForm.description.trim()) {
       setPlanError('استراتيجية المعالجة ووصف الخطة مطلوبان.');
       return;
@@ -57,7 +60,7 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
         resources: planForm.resources.trim() || null,
         completionPercentage: Number(planForm.completionPercentage) || 0,
       });
-      setPlanForm({ strategyId: '', description: '', startDate: '', endDate: '', resources: '', completionPercentage: '0' });
+      setPlanForm({ ...EMPTY_PLAN_FORM });
       setIsPlanFormOpen(false);
     } catch (error) {
       setPlanError(error instanceof Error ? error.message : 'تعذر حفظ خطة المعالجة.');
@@ -83,10 +86,6 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
     medium: 'متوسط',
     high: 'مرتفع',
     critical: 'حرج',
-  };
-
-  const updateTreatmentPlanProgress = (planId: string, percentage: number) => {
-    onPlanProgress(risk.id, planId, percentage);
   };
 
   return (
@@ -290,7 +289,7 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
                       استراتيجية المعالجة
                       <select
                         required
-                        value={planForm.strategyId || risk.treatmentStrategyId || riskTreatmentStrategies[0]?.id || ''}
+                        value={planForm.strategyId || defaultStrategyId}
                         onChange={(e) => setPlanForm({ ...planForm, strategyId: e.target.value })}
                         className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700"
                       >
@@ -408,7 +407,7 @@ export const RiskDetailModal: React.FC<RiskDetailModalProps> = ({
                           type="range" 
                           min="0" max="100" step="5"
                           value={plan.completionPercentage}
-                          onChange={(e) => updateTreatmentPlanProgress(plan.id, parseInt(e.target.value))}
+                          onChange={(e) => onPlanProgress(risk.id, plan.id, parseInt(e.target.value))}
                           className={`w-full ${plan.completionPercentage === 100 ? 'accent-emerald-500' : 'accent-primary-600'}`}
                         />
                       </div>

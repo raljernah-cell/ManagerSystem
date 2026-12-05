@@ -93,7 +93,6 @@ export const CorrespondenceDetail: React.FC<CorrespondenceDetailProps> = ({
         directiveText: data.directive,
         distributionOrgIds: data.distributionOrgIds,
       });
-      setSignatureUrl(await fileObjectUrl(uploaded.id).catch(() => undefined));
       setIsSignOpen(false);
       onApproved?.(updated);
     } catch (error) {
