@@ -65,7 +65,9 @@ function dateOnly(value?: string | null): string {
   return value ? String(value).slice(0, 10) : '';
 }
 
-function toPlan(row: NonNullable<ApiRiskRow['treatmentPlans']>[number]): RiskTreatmentPlan {
+export type ApiPlanRow = NonNullable<ApiRiskRow['treatmentPlans']>[number];
+
+function toPlan(row: ApiPlanRow): RiskTreatmentPlan {
   return {
     id: row.id,
     strategyId: row.strategyId,
@@ -156,7 +158,7 @@ export interface NewRiskPlan {
 
 /** Creates a treatment plan from the risk detail window and returns its row. */
 export async function createRiskPlan(riskId: string, payload: NewRiskPlan): Promise<RiskTreatmentPlan> {
-  const row = await api.post<Parameters<typeof toPlan>[0]>(`/risks/${riskId}/plans`, payload);
+  const row = await api.post<ApiPlanRow>(`/risks/${riskId}/plans`, payload);
   return toPlan(row);
 }
 
@@ -166,9 +168,7 @@ export async function updateRiskPlan(
   planId: string,
   completionPercentage: number,
 ): Promise<RiskTreatmentPlan> {
-  const row = await api.patch<Parameters<typeof toPlan>[0]>(`/risks/${riskId}/plans/${planId}`, {
-    completionPercentage,
-  });
+  const row = await api.patch<ApiPlanRow>(`/risks/${riskId}/plans/${planId}`, { completionPercentage });
   return toPlan(row);
 }
 

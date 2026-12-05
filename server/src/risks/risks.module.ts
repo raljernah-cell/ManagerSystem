@@ -31,6 +31,14 @@ function planStatus(percentage: number): 'pending' | 'in_progress' | 'completed'
   return percentage >= 100 ? 'completed' : percentage > 0 ? 'in_progress' : 'pending';
 }
 
+const PLAN_STATUSES: readonly string[] = ['pending', 'in_progress', 'completed', 'delayed'];
+
+/** Percentages arrive from a range input or a text field: 0–100, whole numbers. */
+function clampPercentage(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.min(100, Math.max(0, Math.trunc(parsed))) : null;
+}
+
 @Injectable()
 export class RisksService extends CrudService {
   constructor(
@@ -87,10 +95,7 @@ export class RisksService extends CrudService {
         message: 'استراتيجية المعالجة ووصف الخطة مطلوبان',
       });
     }
-    const requested = Number(body.completionPercentage ?? 0);
-    const completionPercentage = Number.isFinite(requested)
-      ? Math.min(100, Math.max(0, Math.trunc(requested)))
-      : 0;
+    const completionPercentage = clampPercentage(body.completionPercentage ?? 0) ?? 0;
     const plan = await this.prisma.riskTreatmentPlan.create({
       data: {
         riskId,
@@ -124,17 +129,16 @@ export class RisksService extends CrudService {
     }
     const data: Record<string, unknown> = {};
     if ('completionPercentage' in body) {
-      const value = Number(body.completionPercentage);
-      if (!Number.isFinite(value)) {
+      const completionPercentage = clampPercentage(body.completionPercentage);
+      if (completionPercentage === null) {
         throw new BadRequestException({ code: 'INVALID_PROGRESS', message: 'نسبة الإنجاز غير صالحة' });
       }
-      const completionPercentage = Math.min(100, Math.max(0, Math.trunc(value)));
       data.completionPercentage = completionPercentage;
       // The percentage owns the status; a client cannot send the two disagreeing.
       data.status = planStatus(completionPercentage);
     } else if ('status' in body) {
       const status = String(body.status ?? '');
-      if (!['pending', 'in_progress', 'completed', 'delayed'].includes(status)) {
+      if (!PLAN_STATUSES.includes(status)) {
         throw new BadRequestException({ code: 'INVALID_STATUS', message: 'حالة خطة المعالجة غير صالحة' });
       }
       data.status = status;
