@@ -100,15 +100,12 @@ export const RisksModule: React.FC = () => {
   };
 
   const handlePlanProgress = async (riskId: string, planId: string, percentage: number) => {
-    const status: 'pending' | 'in_progress' | 'completed' =
-      percentage >= 100 ? 'completed' : percentage > 0 ? 'in_progress' : 'pending';
     try {
-      await updateRiskPlan(riskId, planId, { completionPercentage: percentage, status });
+      // The server owns the percentage → status mapping; apply its row.
+      const updated = await updateRiskPlan(riskId, planId, percentage);
       const apply = (risk: Risk): Risk => ({
         ...risk,
-        treatmentPlans: (risk.treatmentPlans ?? []).map(plan =>
-          plan.id === planId ? { ...plan, completionPercentage: percentage, status } : plan,
-        ),
+        treatmentPlans: (risk.treatmentPlans ?? []).map(plan => (plan.id === planId ? updated : plan)),
       });
       setRisks(prev => prev.map(r => (r.id === riskId ? apply(r) : r)));
       setSelectedRisk(prev => (prev && prev.id === riskId ? apply(prev) : prev));

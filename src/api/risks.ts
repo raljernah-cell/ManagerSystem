@@ -160,12 +160,16 @@ export async function createRiskPlan(riskId: string, payload: NewRiskPlan): Prom
   return toPlan(row);
 }
 
+/** The server derives the plan status from the percentage and returns the row. */
 export async function updateRiskPlan(
   riskId: string,
   planId: string,
-  payload: { completionPercentage?: number; status?: RiskTreatmentPlan['status'] },
-): Promise<void> {
-  await api.patch(`/risks/${riskId}/plans/${planId}`, payload);
+  completionPercentage: number,
+): Promise<RiskTreatmentPlan> {
+  const row = await api.patch<Parameters<typeof toPlan>[0]>(`/risks/${riskId}/plans/${planId}`, {
+    completionPercentage,
+  });
+  return toPlan(row);
 }
 
 export interface RiskLookups {

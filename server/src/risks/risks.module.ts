@@ -26,6 +26,11 @@ const RISK_LEVEL_LABELS: Record<string, string> = {
 };
 const RISK_LEVEL_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
 
+/** A plan's status follows its progress; only `delayed` is set by hand. */
+function planStatus(percentage: number): 'pending' | 'in_progress' | 'completed' {
+  return percentage >= 100 ? 'completed' : percentage > 0 ? 'in_progress' : 'pending';
+}
+
 @Injectable()
 export class RisksService extends CrudService {
   constructor(
@@ -86,10 +91,6 @@ export class RisksService extends CrudService {
     const completionPercentage = Number.isFinite(requested)
       ? Math.min(100, Math.max(0, Math.trunc(requested)))
       : 0;
-    // The status follows the percentage the plan starts at: a plan saved at 40%
-    // is in progress, not `pending` until someone drags its slider.
-    const status =
-      completionPercentage >= 100 ? 'completed' : completionPercentage > 0 ? 'in_progress' : 'pending';
     const plan = await this.prisma.riskTreatmentPlan.create({
       data: {
         riskId,
@@ -100,7 +101,7 @@ export class RisksService extends CrudService {
         endDate: body.endDate ? new Date(String(body.endDate)) : null,
         resources: body.resources ? String(body.resources) : null,
         completionPercentage,
-        status,
+        status: planStatus(completionPercentage),
       },
       include: { owner: { select: { id: true, fullName: true } }, strategy: true },
     });
@@ -127,9 +128,11 @@ export class RisksService extends CrudService {
       if (!Number.isFinite(value)) {
         throw new BadRequestException({ code: 'INVALID_PROGRESS', message: 'نسبة الإنجاز غير صالحة' });
       }
-      data.completionPercentage = Math.min(100, Math.max(0, Math.trunc(value)));
-    }
-    if ('status' in body) {
+      const completionPercentage = Math.min(100, Math.max(0, Math.trunc(value)));
+      data.completionPercentage = completionPercentage;
+      // The percentage owns the status; a client cannot send the two disagreeing.
+      data.status = planStatus(completionPercentage);
+    } else if ('status' in body) {
       const status = String(body.status ?? '');
       if (!['pending', 'in_progress', 'completed', 'delayed'].includes(status)) {
         throw new BadRequestException({ code: 'INVALID_STATUS', message: 'حالة خطة المعالجة غير صالحة' });
