@@ -242,6 +242,37 @@ export async function fetchQualityRecords(): Promise<DynamicRecord[]> {
   });
 }
 
+/** One point of the dashboard trend: records created in a UTC calendar month. */
+export interface QualityTrendPoint {
+  /** `YYYY-MM` */
+  month: string;
+  count: number;
+}
+
+export interface QualityTrendQuery {
+  months?: number;
+  orgEntityId?: string;
+  /** `YYYY-MM-DD` from the dashboard filter; omitted means no lower bound. */
+  from?: string;
+  /** `YYYY-MM-DD` from the dashboard filter; omitted means up to now. */
+  to?: string;
+}
+
+/**
+ * Monthly record counts straight from `quality_records` (scoped, aggregated on
+ * the server), so the dashboard chart is not a fixed array and does not depend
+ * on how many rows the list endpoint returned. `from`/`to` mirror the
+ * dashboard date filters, so the chart narrows with the rest of the cards.
+ */
+export async function fetchQualityTrend(query: QualityTrendQuery = {}): Promise<QualityTrendPoint[]> {
+  const params = new URLSearchParams({ months: String(query.months ?? 6) });
+  if (query.orgEntityId) params.set('orgEntityId', query.orgEntityId);
+  if (query.from) params.set('from', query.from);
+  if (query.to) params.set('to', query.to);
+  const response = await api.get<{ items: QualityTrendPoint[] }>(`/quality/records/trend?${params.toString()}`);
+  return response.items ?? [];
+}
+
 const planStatusFrom = (status: ApiPlan['status']): ActionPlan['status'] =>
   status === 'completed' ? 'completed' : status === 'in_progress' ? 'in-progress' : 'pending';
 

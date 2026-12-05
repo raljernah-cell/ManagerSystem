@@ -115,7 +115,7 @@
 - **تعديل وحذف:** سجلات الجودة وخطط العمل تُعدَّل عبر `PATCH /quality/records/:id` و`PATCH /quality/plans/:id` وتُحذف عبر `DELETE` بنفس المسار؛ الواجهة تُخفي الأزرار وفق `hasPermission('quality','edit'|'delete')` وتستخدم معرّف الخادم المحفوظ لكل صف.
 - **المزامنة لا تحجب العرض:** إنشاء السجل المرجعي محاولة أفضل-جهد؛ فشل `POST /quality/registries` (403 لمستخدم بلا صلاحية إنشاء، أو رفض schema) يُتجاهل لذلك السجل فقط، وتُحمّل السجلات والخطط كل واحدة على حدة (`Promise.allSettled`) فلا يُخفي فشل أحدهما الآخر.
 - **حقول المنشئ على الخادم (2026-12-04):** صارت تعريفات الحقول تُقرأ وتُكتب عبر `GET/PUT /quality/registries/:id/fields` من جدول `quality_registry_fields`؛ `src/api/quality.ts` يوفّر `fetchRegistrySchemas`/`saveRegistrySchema`/`deleteRegistrySchema`، و`SettingsContext` يحمّلها ويحفظها، و`RegistryBuilder` و`QualityModule` يقرآن منها. أُزيل مفتاح `schemas` من `preferences` (قراءة وحفظاً)، وحُذف `db.syncSchemas`، ويُهيّأ أي سجل قديم بلا حقول من البذرة عند أول تحميل. أُضيف عمودا `categoryLabel`/`ownerLabel` لـ`QualityRegistry` ليحفظ المنشئ التصنيف والمالك.
-- **متبقٍ:** حساب المؤشرات الحية (`yearlyDataDb` ما زال ثابتاً في الواجهة).
+- **مؤشرات حيّة (2026-12-05):** حُذفت `yearlyDataDb` الثابتة، والرسم الشهري يقرأ `GET /quality/records/trend?months=6` (تجميع على الخادم حسب شهر `createdAt` مع نطاق البيانات نفسه)، ويعيد التحميل عند تغيّر فلتر القسم أو فلترَي التاريخ (`from`/`to` بنفس دلالة `applyFilters`) أو قائمة السجلات، ويُظهر مدى الفلترة في عنوانه الفرعي.
 - ~~**متبقٍ:** لا يوجد مسار حذف لسجل/خطة من الشاشة~~ — **أُغلق:** أُضيفت أزرار التعديل/الحذف في `QualityModule` وأُبطل هذا البند في `85bb87b`.
 
 ### 3.6 الأرشيف — **الأولوية 3**

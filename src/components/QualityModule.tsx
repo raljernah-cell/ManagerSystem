@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis, BarChart, Bar, Legend } from 'recharts';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis, BarChart, Bar } from 'recharts';
 import { ArrowUp, ShieldCheck, PlusCircle, FileSpreadsheet, ActivitySquare, UserMinus, FileWarning, X, Trash2, Edit2, Activity, LayoutList, Printer } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { useOrgEntities } from '../api/reference';
 import { useAuth } from '../context/AuthContext';
-import { ActionPlan, DynamicRecord, db, yearlyDataDb } from '../db/quality';
+import { ActionPlan, DynamicRecord, db } from '../db/quality';
+import { fetchQualityTrend, QualityTrendPoint } from '../api/quality';
 import { RegistrySchema } from '../types';
 
 // --- Icons Mapping ---
@@ -31,6 +32,8 @@ export const QualityModule: React.FC = () => {
   const [records, setRecords] = useState<DynamicRecord[]>([]);
   const [actionPlans, setActionPlans] = useState<ActionPlan[]>([]);
   const [isLoadingDb, setIsLoadingDb] = useState(true);
+  const [trend, setTrend] = useState<QualityTrendPoint[]>([]);
+  const [trendError, setTrendError] = useState<string | null>(null);
 
   // Records and plans load independently: a failed one never hides the other.
   // Registry definitions come from the settings provider, which reads them
@@ -80,6 +83,54 @@ export const QualityModule: React.FC = () => {
   };
 
   const filteredDashboardRecords = applyFilters(records);
+
+  // The trend is aggregated by the server, so it is reloaded whenever one of
+  // the dashboard filters or the record list changes (add/edit/delete).
+  const trendOrgId = useMemo(
+    () => (departmentFilter ? orgEntities.find((entity) => entity.name === departmentFilter)?.id : undefined),
+    [departmentFilter, orgEntities],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void fetchQualityTrend({
+      months: 6,
+      orgEntityId: trendOrgId,
+      from: startDate || undefined,
+      to: endDate || undefined,
+    })
+      .then((points) => {
+        if (!active) return;
+        setTrend(points);
+        setTrendError(null);
+      })
+      .catch((error) => {
+        if (!active) return;
+        console.error('Failed to load quality trend', error);
+        setTrendError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'تعذّر تحميل اتجاه السجلات الشهرية من الخادم.',
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [trendOrgId, startDate, endDate, records]);
+
+  const ARABIC_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  const trendData = trend.map((point) => {
+    const [year, month] = point.month.split('-');
+    return {
+      month: `${ARABIC_MONTHS[Number(month) - 1] ?? point.month} ${year}`,
+      count: point.count,
+    };
+  });
+  const trendTotal = trend.reduce((sum, point) => sum + point.count, 0);
+  const trendRangeLabel =
+    startDate || endDate
+      ? `من ${startDate || 'البداية'} إلى ${endDate || 'الآن'}`
+      : 'في آخر ٦ أشهر';
   
   // Registries View State
   const [activeSchemaId, setActiveSchemaId] = useState<string>(schemas[0]?.id || '');
@@ -410,21 +461,21 @@ export const QualityModule: React.FC = () => {
           
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-              <h2 className="text-lg font-black text-slate-800 mb-6">مؤشر الامتثال ورضا المرضى السنوي</h2>
+              <h2 className="text-lg font-black text-slate-800 mb-1">اتجاه السجلات الشهرية</h2>
+              <p className="text-sm text-slate-500 mb-4">
+                {trendError ?? `عدد السجلات المسجّلة شهرياً — ${trendTotal} سجل ${trendRangeLabel}`}
+              </p>
               <div className="h-72" dir="ltr">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={yearlyDataDb} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <AreaChart data={trendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                     <defs>
                       <linearGradient id="colorCompliance" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.3}/><stop offset="95%" stopColor="#0ea5e9" stopOpacity={0}/></linearGradient>
-                      <linearGradient id="colorPatient" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/><stop offset="95%" stopColor="#10b981" stopOpacity={0}/></linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                     <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748b' }} dy={10} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748b' }} />
+                    <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748b' }} />
                     <RechartsTooltip contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }} />
-                    <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: '12px', fontWeight: 'bold' }} />
-                    <Area type="monotone" dataKey="compliance" name="نسبة الامتثال" stroke="#0ea5e9" strokeWidth={3} fillOpacity={1} fill="url(#colorCompliance)" />
-                    <Area type="monotone" dataKey="patientSat" name="رضا المرضى" stroke="#10b981" strokeWidth={3} fillOpacity={1} fill="url(#colorPatient)" />
+                    <Area type="monotone" dataKey="count" name="السجلات المسجّلة" stroke="#0ea5e9" strokeWidth={3} fillOpacity={1} fill="url(#colorCompliance)" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

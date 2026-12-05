@@ -107,17 +107,6 @@ export const initialRecordsDb: DynamicRecord[] = [
   }
 ];
 
-export const yearlyDataDb = [
-  { month: 'يناير', compliance: 85, patientSat: 82 },
-  { month: 'فبراير', compliance: 88, patientSat: 84 },
-  { month: 'مارس', compliance: 82, patientSat: 81 },
-  { month: 'أبريل', compliance: 91, patientSat: 86 },
-  { month: 'مايو', compliance: 94, patientSat: 89 },
-  { month: 'يونيو', compliance: 95, patientSat: 90 },
-  { month: 'يوليو', compliance: 93, patientSat: 91 },
-  { month: 'أغسطس', compliance: 96, patientSat: 92 },
-];
-
 import {
   createQualityPlan,
   createQualityRecord,
