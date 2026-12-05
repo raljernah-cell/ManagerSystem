@@ -22,14 +22,36 @@ import { TASK_CONFIG } from '../common/crud-configs';
 import { CrudService } from '../common/crud.service';
 import { AuditService } from '../common/audit.service';
 import { ScopeService } from '../common/scope.service';
+import { NotificationsModule, NotificationsService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class TasksService extends CrudService {
-  constructor(prisma: PrismaService, audit: AuditService, scope: ScopeService) {
+  constructor(
+    prisma: PrismaService,
+    audit: AuditService,
+    scope: ScopeService,
+    private readonly notifications: NotificationsService,
+  ) {
     super(prisma, audit, scope, TASK_CONFIG);
+  }
+
+  /** Alerts the assignee's login account, unless they assigned it to themselves. */
+  private async notifyAssignment(
+    ctx: RequestContext,
+    task: { id: string; title?: string | null; assigneeEmployeeId?: string | null },
+    isNew: boolean,
+  ) {
+    await this.notifications.notify({
+      recipientEmployeeId: task.assigneeEmployeeId,
+      actorUserId: ctx.user.id,
+      title: isNew ? 'تكليف بمهمة جديدة' : 'تم إسناد مهمة إليك',
+      body: `تم إسناد مهمة «${task.title ?? ''}» إليك من ${ctx.user.fullName}.`,
+      module: 'tasks',
+      entityId: task.id,
+    });
   }
 
   /**
@@ -50,7 +72,9 @@ export class TasksService extends CrudService {
           field: 'statusId',
         });
       }
-      return super.create(ctx, body);
+      const created = await super.create(ctx, body);
+      await this.notifyAssignment(ctx, created, true);
+      return created;
     }
 
     const fallback = await this.prisma.lookupItem.findFirst({
@@ -65,7 +89,19 @@ export class TasksService extends CrudService {
         field: 'statusId',
       });
     }
-    return super.create(ctx, { ...body, statusId: fallback.id });
+    const created = await super.create(ctx, { ...body, statusId: fallback.id });
+    await this.notifyAssignment(ctx, created, true);
+    return created;
+  }
+
+  /** A task reassigned to someone else alerts the new assignee only. */
+  override async update(ctx: RequestContext, id: string, body: Record<string, unknown>) {
+    const before = await this.findVisible(ctx, id);
+    const updated = await super.update(ctx, id, body);
+    if (updated.assigneeEmployeeId && updated.assigneeEmployeeId !== before.assigneeEmployeeId) {
+      await this.notifyAssignment(ctx, updated, false);
+    }
+    return updated;
   }
 
   async addComment(ctx: RequestContext, taskId: string, body: string, attachmentFileIds: string[] = []) {
@@ -247,6 +283,7 @@ export class TasksController extends BaseCrudController {
 
 @Module({
   controllers: [TasksController],
+  imports: [NotificationsModule],
   providers: [TasksService],
   exports: [TasksService],
 })

@@ -15,12 +15,51 @@ import { RISK_CONFIG } from '../common/crud-configs';
 import { CrudService } from '../common/crud.service';
 import { AuditService } from '../common/audit.service';
 import { ScopeService } from '../common/scope.service';
+import { NotificationsModule, NotificationsService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+
+const RISK_LEVEL_LABELS: Record<string, string> = {
+  low: 'منخفض',
+  medium: 'متوسط',
+  high: 'مرتفع',
+  critical: 'حرج',
+};
+const RISK_LEVEL_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
 
 @Injectable()
 export class RisksService extends CrudService {
-  constructor(prisma: PrismaService, audit: AuditService, scope: ScopeService) {
+  constructor(
+    prisma: PrismaService,
+    audit: AuditService,
+    scope: ScopeService,
+    private readonly notifications: NotificationsService,
+  ) {
     super(prisma, audit, scope, RISK_CONFIG);
+  }
+
+  /**
+   * Escalation is the inherent level moving up into مرتفع/حرج. The owner's
+   * login account is alerted so the higher level is acted on, not just stored.
+   */
+  override async update(ctx: RequestContext, id: string, body: Record<string, unknown>) {
+    const before = await this.findVisible(ctx, id);
+    const updated = await super.update(ctx, id, body);
+
+    const beforeRank = RISK_LEVEL_RANK[String(before.inherentLevel)] ?? 0;
+    const afterRank = RISK_LEVEL_RANK[String(updated.inherentLevel)] ?? 0;
+    if (afterRank >= RISK_LEVEL_RANK.high && afterRank > beforeRank) {
+      await this.notifications.notify({
+        recipientEmployeeId: updated.ownerEmployeeId,
+        actorUserId: ctx.user.id,
+        title: `تصعيد خطر إلى مستوى ${RISK_LEVEL_LABELS[String(updated.inherentLevel)] ?? ''}`,
+        body: `رُفع مستوى الخطر «${updated.title}» من ${
+          RISK_LEVEL_LABELS[String(before.inherentLevel)] ?? 'غير محدد'
+        } إلى ${RISK_LEVEL_LABELS[String(updated.inherentLevel)] ?? 'غير محدد'} بواسطة ${ctx.user.fullName}.`,
+        module: 'risks',
+        entityId: updated.id,
+      });
+    }
+    return updated;
   }
 
   async listPlans(ctx: RequestContext, riskId: string) {
@@ -140,6 +179,7 @@ export class RisksController extends BaseCrudController {
 
 @Module({
   controllers: [RisksController],
+  imports: [NotificationsModule],
   providers: [RisksService],
   exports: [RisksService],
 })

@@ -30,6 +30,12 @@ import { ModuleId } from '../types';
 import { useTasks } from '../context/TaskContext';
 import { useArchive } from '../context/ArchiveContext';
 import { EMPTY_SEARCH_INDEX, SearchIndex, loadSearchIndex } from '../api/search';
+import {
+  AppNotification,
+  fetchNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from '../api/notifications';
 
 const RISK_LEVEL_LABELS: Record<string, string> = {
   low: 'منخفض',
@@ -190,6 +196,52 @@ const APP_SECTIONS: AppSection[] = [
   }
 ];
 
+type NotificationCategory = 'tasks' | 'correspondence' | 'risks' | 'system';
+
+const NOTIF_CATEGORY_META: Record<
+  NotificationCategory,
+  { label: string; badgeBg: string; icon: React.ReactNode }
+> = {
+  tasks: {
+    label: 'المهام',
+    badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+    icon: <CheckSquare className="w-3.5 h-3.5 text-blue-600" />,
+  },
+  correspondence: {
+    label: 'المراسلات',
+    badgeBg: 'bg-amber-50 text-amber-700 border-amber-200',
+    icon: <Mail className="w-3.5 h-3.5 text-amber-600" />,
+  },
+  risks: {
+    label: 'المخاطر',
+    badgeBg: 'bg-rose-50 text-rose-700 border-rose-200',
+    icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
+  },
+  system: {
+    label: 'النظام',
+    badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
+    icon: <ShieldAlert className="w-3.5 h-3.5 text-purple-600" />,
+  },
+};
+
+/** Alerts point at a module id; anything unknown is treated as a system notice. */
+function notificationCategory(module: string | null): NotificationCategory {
+  return module === 'tasks' || module === 'correspondence' || module === 'risks' ? module : 'system';
+}
+
+function notificationTime(iso: string): string {
+  const created = new Date(iso).getTime();
+  if (!Number.isFinite(created)) return '';
+  const minutes = Math.floor((Date.now() - created) / 60000);
+  if (minutes < 1) return 'الآن';
+  if (minutes < 60) return `منذ ${minutes} دقيقة`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `منذ ${hours} ساعة`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `منذ ${days} يوماً`;
+  return new Date(iso).toLocaleDateString('ar-SA-u-ca-gregory', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
   const { currentUser, logout } = useAuth();
   const now = new Date();
@@ -205,74 +257,79 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
 
   const [activeNotifCategory, setActiveNotifCategory] = useState<'all' | 'tasks' | 'correspondence' | 'risks' | 'system'>('all');
 
-  // Sample categorized notifications
-  const [notifications, setNotifications] = useState([
-    {
-      id: 'notif-1',
-      title: 'تكليف بمهمة جديدة',
-      description: 'تم إسناد مهمة "مراجعة تقرير الجودة Q2" إليك من قِبل د. خالد العمري',
-      time: 'منذ 10 دقائق',
-      unread: true,
-      category: 'tasks' as const,
-      categoryLabel: 'المهام',
-      module: 'tasks' as ModuleId,
-      badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
-      icon: <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
-    },
-    {
-      id: 'notif-2',
-      title: 'معاملة بانتظار الاعتماد',
-      description: 'خطاب جديد موجه لرئاسة التجمع الصحي يتطلب التوقيع الرقمي',
-      time: 'منذ 35 دقيقة',
-      unread: true,
-      category: 'correspondence' as const,
-      categoryLabel: 'المراسلات',
-      module: 'correspondence' as ModuleId,
-      badgeBg: 'bg-amber-50 text-amber-700 border-amber-200',
-      icon: <Mail className="w-3.5 h-3.5 text-amber-600" />
-    },
-    {
-      id: 'notif-3',
-      title: 'سجل مخاطرة حرج جداً',
-      description: 'تم تسجيل مخاطرة جديدة درجة تأثير (حرج 20/25) بقسم العناية المركزة',
-      time: 'منذ ساعة واحدة',
-      unread: true,
-      category: 'risks' as const,
-      categoryLabel: 'المخاطر',
-      module: 'risks' as ModuleId,
-      badgeBg: 'bg-rose-50 text-rose-700 border-rose-200',
-      icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-    },
-    {
-      id: 'notif-4',
-      title: 'تنبيه أمني - تسجيل دخول جديد',
-      description: 'تم تسجيل دخول حسابك من جهاز جديد (IP: 192.168.1.104) بنجاح',
-      time: 'منذ ساعتين',
-      unread: false,
-      category: 'system' as const,
-      categoryLabel: 'النظام',
-      module: 'system_settings' as ModuleId,
-      badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
-      icon: <ShieldAlert className="w-3.5 h-3.5 text-purple-600" />
-    },
-    {
-      id: 'notif-5',
-      title: 'اجتماع لجنة الجودة الدورية',
-      description: 'تذكير: موعد اجتماع لجنة الجودة غداً الساعة 10:00 صباحاً بالقاعة الرئيسية',
-      time: 'منذ 3 ساعات',
-      unread: false,
-      category: 'tasks' as const,
-      categoryLabel: 'المهام',
-      module: 'meetings' as ModuleId,
-      badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      icon: <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-    }
-  ]);
+  // Alerts come from GET /notifications: the API already returns only this
+  // user's rows, so nothing here filters by recipient.
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [isNotifLoading, setIsNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
 
-  const unreadCount = notifications.filter(n => n.unread).length;
-  const filteredNotifications = activeNotifCategory === 'all' 
-    ? notifications 
-    : notifications.filter(n => n.category === activeNotifCategory);
+  const loadNotifications = React.useCallback(() => {
+    if (!currentUser) return;
+    setIsNotifLoading(true);
+    fetchNotifications()
+      .then((data) => {
+        setNotifications(data.items ?? []);
+        setUnreadCount(data.unreadCount ?? 0);
+        setNotifError(null);
+      })
+      .catch((error) => {
+        console.error('Failed to load notifications', error);
+        setNotifError('تعذّر تحميل التنبيهات من الخادم.');
+      })
+      .finally(() => setIsNotifLoading(false));
+  }, [currentUser]);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications]);
+
+  const toggleNotifications = () => {
+    const opening = !isNotifOpen;
+    setIsNotifOpen(opening);
+    if (opening) loadNotifications();
+  };
+
+  const openNotification = (notif: AppNotification) => {
+    if (!notif.isRead) {
+      setNotifications((prev) => prev.map((item) => (item.id === notif.id ? { ...item, isRead: true } : item)));
+      setUnreadCount((count) => Math.max(0, count - 1));
+      // A failed acknowledgement reloads, so the badge never claims a lie.
+      void markNotificationRead(notif.id).catch((error) => {
+        console.error('Failed to mark notification read', error);
+        loadNotifications();
+      });
+    }
+    const category = notificationCategory(notif.module);
+    if (category !== 'system') onNavigate(category);
+    setIsNotifOpen(false);
+  };
+
+  const markAllRead = () => {
+    setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    setUnreadCount(0);
+    void markAllNotificationsRead().catch((error) => {
+      console.error('Failed to mark all notifications read', error);
+      loadNotifications();
+    });
+  };
+
+  const notificationTabs = [
+    { id: 'all' as const, label: 'الكل', count: notifications.length },
+    ...(['tasks', 'correspondence', 'risks', 'system'] as const).map((category) => ({
+      id: category,
+      label: NOTIF_CATEGORY_META[category].label,
+      count: notifications.filter((notif) => notificationCategory(notif.module) === category).length,
+    })),
+  ];
+
+  const filteredNotifications = activeNotifCategory === 'all'
+    ? notifications
+    : notifications.filter((notif) => notificationCategory(notif.module) === activeNotifCategory);
+  const displayedNotifications = filteredNotifications.map((notif) => ({
+    notif,
+    meta: NOTIF_CATEGORY_META[notificationCategory(notif.module)],
+  }));
 
   // Global search rows come from the API, loaded once on the first query.
   const { tasks } = useTasks();
@@ -571,7 +628,7 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
         {/* Notifications Icon Button & Popover */}
         <div className="relative" ref={notifContainerRef}>
           <button
-            onClick={() => setIsNotifOpen(!isNotifOpen)}
+            onClick={toggleNotifications}
             className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-slate-100 hover:border-slate-300 text-slate-600 hover:text-slate-900 transition-all cursor-pointer relative shadow-2xs active:scale-95"
             title="التنبيهات والإشعارات"
           >
@@ -594,7 +651,7 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
                 </div>
                 {unreadCount > 0 && (
                   <button
-                    onClick={() => setNotifications(prev => prev.map(n => ({ ...n, unread: false })))}
+                    onClick={markAllRead}
                     className="text-[11px] text-primary-600 hover:text-primary-800 font-bold hover:underline cursor-pointer"
                   >
                     تحديد الكل كمرئي
@@ -604,13 +661,7 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
 
               {/* Category Tabs */}
               <div className="flex items-center gap-1 p-2 bg-slate-100/70 border-b border-slate-200 overflow-x-auto text-xs no-scrollbar">
-                {[
-                  { id: 'all', label: 'الكل', count: notifications.length },
-                  { id: 'tasks', label: 'المهام', count: notifications.filter(n => n.category === 'tasks').length },
-                  { id: 'correspondence', label: 'المراسلات', count: notifications.filter(n => n.category === 'correspondence').length },
-                  { id: 'risks', label: 'المخاطر', count: notifications.filter(n => n.category === 'risks').length },
-                  { id: 'system', label: 'النظام', count: notifications.filter(n => n.category === 'system').length },
-                ].map(tab => (
+                {notificationTabs.map(tab => (
                   <button
                     key={tab.id}
                     onClick={() => setActiveNotifCategory(tab.id as any)}
@@ -632,40 +683,54 @@ export const Header: React.FC<HeaderProps> = ({ moduleName, onNavigate }) => {
 
               {/* Notifications List */}
               <div className="max-h-88 overflow-y-auto divide-y divide-slate-100">
-                {filteredNotifications.length === 0 ? (
+                {isNotifLoading && notifications.length === 0 ? (
+                  <div className="p-8 text-center text-slate-400">
+                    <RefreshCw className="w-8 h-8 mx-auto mb-2 opacity-30 text-slate-400 animate-spin" />
+                    <p className="text-xs font-medium">جارٍ تحميل التنبيهات…</p>
+                  </div>
+                ) : notifError && notifications.length === 0 ? (
+                  <div className="p-8 text-center text-slate-400">
+                    <Bell className="w-8 h-8 mx-auto mb-2 opacity-30 text-slate-400" />
+                    <p className="text-xs font-medium">{notifError}</p>
+                    <button
+                      onClick={loadNotifications}
+                      className="mt-2 text-[11px] font-bold text-primary-600 hover:underline cursor-pointer"
+                    >
+                      إعادة المحاولة
+                    </button>
+                  </div>
+                ) : filteredNotifications.length === 0 ? (
                   <div className="p-8 text-center text-slate-400">
                     <Bell className="w-8 h-8 mx-auto mb-2 opacity-30 text-slate-400" />
                     <p className="text-xs font-medium">لا توجد إشعارات في هذا التصنيف</p>
                   </div>
                 ) : (
-                  filteredNotifications.map(notif => (
+                  displayedNotifications.map(({ notif, meta }) => (
                     <div
                       key={notif.id}
-                      onClick={() => {
-                        setNotifications(prev => prev.map(n => n.id === notif.id ? { ...n, unread: false } : n));
-                        if (notif.module) onNavigate(notif.module);
-                        setIsNotifOpen(false);
-                      }}
+                      onClick={() => openNotification(notif)}
                       className={`p-3 transition-colors cursor-pointer flex items-start gap-3 hover:bg-slate-50 ${
-                        notif.unread ? 'bg-primary-50/20' : ''
+                        notif.isRead ? '' : 'bg-primary-50/20'
                       }`}
                     >
                       <span className={`w-2 h-2 rounded-full mt-2 shrink-0 ${
-                        notif.unread ? 'bg-primary-600 ring-4 ring-primary-100 animate-pulse' : 'bg-slate-300'
+                        notif.isRead ? 'bg-slate-300' : 'bg-primary-600 ring-4 ring-primary-100 animate-pulse'
                       }`} />
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <div className="flex items-center gap-1.5 truncate">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${notif.badgeBg}`}>
-                              {notif.icon}
-                              <span>{notif.categoryLabel}</span>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${meta.badgeBg}`}>
+                              {meta.icon}
+                              <span>{meta.label}</span>
                             </span>
                             <span className="text-xs font-bold text-slate-800 truncate">{notif.title}</span>
                           </div>
-                          <span className="text-[10px] text-slate-400 shrink-0">{notif.time}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0">{notificationTime(notif.createdAt)}</span>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">{notif.description}</p>
+                        {notif.body && (
+                          <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">{notif.body}</p>
+                        )}
                       </div>
                     </div>
                   ))
